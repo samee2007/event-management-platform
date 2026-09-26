@@ -1,0 +1,71 @@
+# Dependency directories
+node_modules/
+jspm_packages/
+.pnp
+.pnp.js
+
+# Environment variable files (Keep .env.example committed)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.env
+!*.env.example
+
+# Production and build outputs
+dist/
+build/
+out/
+.next/
+.parcel-cache/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Runtime data & uploads
+pids/
+*.pid
+*.seed
+*.pid.lock
+uploads/
+storage/
+
+# Testing and coverage
+coverage/
+.nyc_output/
+*.lcov
+
+# Editor and IDE metadata
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Database and cache
+*.sqlite
+*.sqlite3
+*.db
+.cache/
+.temp/
+.tmp/
