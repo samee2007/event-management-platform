@@ -101,29 +101,42 @@ The platform recognizes three primary user roles:
 
 ---
 
+### 4. `ATTENDANCE_COORDINATOR` *(Project Implementation Decision)*
+> **Note:** `ATTENDANCE_COORDINATOR` is an implementation decision for this project based on the team's finalized design to resolve attendance operational workflow at venue entry points. It was not an original role explicitly defined in the initial source document.
+
+- **Role Purpose:** Designated student volunteer, coordinator, or faculty aide authorized to conduct event check-ins at entry points without possessing broader administrative or community-management capabilities.
+- **Expected Activities:**
+  - Mark attendance for registered attendees at assigned events (`attendance.markedBy`).
+  - View attendee roster for check-in verification during the event window.
+- **Restrictions:**
+  - Cannot create, edit, approve, or cancel events.
+  - Cannot issue or revoke certificates.
+  - Cannot manage communities, user roles, or platform settings.
+  - No deletion permissions.
+
+---
+
 ## 📊 Permission Matrix (Planned)
 
-| Capability / Action | `STUDENT` | `COMMUNITY_HEAD` | `ADMIN` |
-| :--- | :---: | :---: | :---: |
-| Separate role login entry point | ✅ *(Student)* | ✅ *(Community)* | ✅ *(Admin)* |
-| Browse & search published events | ✅ | ✅ | ✅ |
-| Register / cancel own event registration | ✅ | ✅ | ✅ |
-| Follow community via "Notify Me" | ✅ | ❌ | ❌ |
-| View own certificates & attendance ("My Events") | ✅ | ✅ | ✅ |
-| Submit multi-attribute event feedback | ✅ | ✅ | ✅ |
-| Create event drafts | ❌ | ✅ *(scoped)* | ✅ *(global)* |
-| Edit community event details | ❌ | ✅ *(scoped)* | ✅ *(global)* |
-| Cancel / withdraw community event (workflow) | ❌ | ✅ *(scoped)* | ✅ *(global)* |
-| Permanently delete event or critical record | ❌ | ❌ | ✅ *(sole authority)* |
-| View event attendee roster | ❌ | ✅ *(scoped)* | ✅ *(global)* |
-| Mark participant attendance (Manual Core MVP) | ❌ | ⚠️ *(pending)* | ✅ *(global)* |
-| Trigger certificate distribution | ❌ | ✅ *(scoped)* | ✅ *(global)* |
-| Approve / reject / publish pending events | ❌ | ❌ | ✅ |
-| Create / deactivate communities | ❌ | ❌ | ✅ |
-| Assign / remove Community Heads | ❌ | ❌ | ✅ |
-| System-wide user administration | ❌ | ❌ | ✅ |
-
-*Note on Attendance Marking:* The source document specifies Admin attendance management in the core flow; team confirmation is pending on whether Community Heads are granted default check-in permissions.
+| Capability / Action | `STUDENT` | `COMMUNITY_HEAD` | `ATTENDANCE_COORDINATOR` | `ADMIN` |
+| :--- | :---: | :---: | :---: | :---: |
+| Separate role login entry point | ✅ *(Student)* | ✅ *(Community)* | ✅ *(Coordinator)* | ✅ *(Admin)* |
+| Browse & search published events | ✅ | ✅ | ✅ | ✅ |
+| Register / cancel own event registration | ✅ | ✅ | ✅ | ✅ |
+| Follow community via "Notify Me" | ✅ | ❌ | ❌ | ❌ |
+| View own certificates & attendance ("My Events") | ✅ | ✅ | ✅ | ✅ |
+| Submit multi-attribute event feedback | ✅ | ✅ | ✅ | ✅ |
+| Create event drafts | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
+| Edit community event details | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
+| Cancel / withdraw community event (workflow) | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
+| Permanently delete event or critical record | ❌ | ❌ | ❌ | ✅ *(sole authority)* |
+| View event attendee roster | ❌ | ✅ *(scoped)* | ✅ *(assigned event)* | ✅ *(global)* |
+| Mark participant attendance (Manual Core MVP) | ❌ | ❌ | ✅ *(assigned event)* | ✅ *(global)* |
+| Trigger certificate distribution | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
+| Approve / reject / publish pending events | ❌ | ❌ | ❌ | ✅ |
+| Create / deactivate communities | ❌ | ❌ | ❌ | ✅ |
+| Assign / remove Community Heads | ❌ | ❌ | ❌ | ✅ |
+| System-wide user administration | ❌ | ❌ | ❌ | ✅ |
 
 ---
 

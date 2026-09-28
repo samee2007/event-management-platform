@@ -60,17 +60,53 @@
 
 ---
 
+### ADR-006: Selection of Prisma ORM & Database Foundation (Phase 1)
+- **Status:** APPROVED
+- **Context:** Following ADR-001 confirming PostgreSQL, the database access layer and relational schema needed concrete establishment. Options under consideration were Prisma ORM, Drizzle ORM, and native `pg` queries. Furthermore, the operational ambiguity regarding attendance check-in authority needed resolution without granting general administrative privileges to check-in operators.
+- **Decision:**
+  1. **ORM Selection:** Prisma ORM is confirmed and implemented as the database abstraction and migration layer for Node.js/Express with PostgreSQL.
+  2. **Core Schema Entities:** Formally implemented 11 relational models in `schema.prisma`: `users`, `communities`, `community_heads`, `events`, `event_registrations`, `attendance`, `feedback`, `certificates`, `notifications`, `community_followers`, and `audit_logs`.
+  3. **Attendance Authority (`ATTENDANCE_COORDINATOR`):** Resolved the operational ambiguity by establishing an `ATTENDANCE_COORDINATOR` role in the schema. This role allows designated venue volunteers/coordinators to mark attendance at event check-in points under administrative oversight, without possessing event editing, publishing, or deletion rights. *(Note: This is an implementation decision based on the team's finalized design, not an original role from the initial document).*
+  4. **Non-Destructive History Preservation:** Applied `onDelete: Restrict` on critical relations (`events`, `registrations`, `attendance`, `feedback`, `certificates`) to ensure that soft deactivation (`is_active`, `status = CANCELLED`, `status = REVOKED`) preserves academic and participation history.
+- **Consequence:** Provides type-safe database queries, repeatable automated migrations, explicit relation naming, and guarantees that destructive foreign-key cascades cannot accidentally erase student participation history.
+
+---
+
+### ADR-007: Authentication & Server-Side Role-Based Access Control (RBAC)
+- **Status:** Accepted & Implemented (Phase 2 Review MVP)
+- **Date:** 2026-09-27
+- **Context:** Evaluated custom JWT + bcrypt authentication against third-party managed authentication providers (Supabase Auth, Firebase, Clerk, Auth0). The platform required a self-contained, review-ready authentication foundation enforcing server-side RBAC across four roles (`ADMIN`, `COMMUNITY_HEAD`, `STUDENT`, `ATTENDANCE_COORDINATOR`), account deactivation enforcement, and credential security.
+- **Decision:**
+  1. **JWT + bcrypt Architecture:** Confirmed custom JWT access tokens (`jsonwebtoken`) and bcrypt password hashing (`bcryptjs`, 10 salt rounds). Third-party managed auth providers were explicitly ruled out to maintain infrastructure portability and avoid external cloud dependencies that may conflict with college server hosting policies.
+  2. **Minimal Token Claims & Server-Side RBAC:** Access tokens are signed containing only minimal identity claims (`userId`, `role`). Authorization is strictly enforced server-side against fresh database state via `authenticate` and `requireRole(...)` middleware, verifying account active status (`is_active: true`) on protected access.
+  3. **Controlled Initial Accounts:** Prohibited public registration endpoints that allow client-selected roles to prevent privilege escalation vulnerabilities. Created a controlled development seed mechanism (`prisma/seed.js`) generating isolated dummy test accounts for Review MVP verification.
+- **Consequence:** Eliminates external vendor lock-in and ongoing third-party auth costs, guarantees full server-side control over user lifecycle and session state, and ensures complete deployment portability.
+
+---
+
+### ADR-008: Event Approval State Machine and Community Scoping
+- **Status:** Accepted & Implemented (Phase 3 Review MVP)
+- **Date:** 2026-09-27
+- **Context:** Implementing the core event management lifecycle required enforcing rigorous boundaries between organizer draft creation, administrative publication approval, and student visibility, as well as strict community-level scoping for Community Heads.
+- **Decision:**
+  1. **Event State Machine:** Events adhere to a strict linear workflow: `DRAFT` (initial creation by authorized Community Head) -> `PENDING_APPROVAL` (submitted by Community Head for review) -> `PUBLISHED` (approved exclusively by Admin). Invalid state transitions (e.g. attempting to submit an already published event, or Community Head approving an event) are rejected by backend validation (`INVALID_STATUS_TRANSITION`).
+  2. **Community Head Resource Scoping:** Community Heads are strictly mapped to their assigned society via the `community_heads` relation. Backend middleware and services enforce that Community Heads can only view, create, and submit events for their own assigned community. Attempts to target other communities are rejected with HTTP 403 `FORBIDDEN`.
+  3. **Strict Student Visibility Barrier:** Student event discovery endpoints (`GET /api/v1/events/published`) strictly query events with `status === 'PUBLISHED'`. Draft and pending events are inaccessible to students.
+- **Consequence:** Guarantees absolute event governance and data isolation across collegiate societies, preventing premature event leaks and unauthorized cross-society operations.
+
+---
+
 ## ⏳ Architectural & Domain Choices Pending Confirmation
 
-The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation** for Phase 1:
+The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation**:
 
 | Domain | Proposed Direction | Options Under Consideration | Status |
 | :--- | :--- | :--- | :--- |
-| **Attendance Authority Scope** | Operational Policy | Admin-managed attendance with event entry point delegation vs. default Community Head check-in authority for their own community events | ⏳ Pending team & faculty confirmation |
-| **Database Access Layer** | PostgreSQL Driver / ORM | Prisma ORM vs. Drizzle ORM vs. raw `pg` queries | ⏳ Pending confirmation in Phase 1 |
-| **Authentication Strategy** | JWT / Managed Auth | Custom Node/Express JWT with bcrypt vs. Managed Auth (Supabase Auth / Firebase / Clerk) | ⏳ Pending confirmation in Phase 1 |
-| **Calendar Integration Approach** | Personal Calendar Export | Direct Google Calendar API (OAuth) vs. Downloadable `.ics` calendar file generation | ⏳ Pending confirmation in Phase 1 |
-| **Object File Storage** | Cloud Object Storage | Cloudinary (simple image uploads) vs. AWS S3 (direct binary/PDF storage) | ⏳ Pending confirmation in Phase 1 |
-| **Transactional Email Service** | Cloud Email API | Resend vs. SendGrid vs. Amazon SES | ⏳ Pending confirmation in Phase 1 |
+| **Attendance Authority Scope** | Operational Policy | Designate `ATTENDANCE_COORDINATOR` role for venue entry points; Admin oversees records | ✅ Resolved in Phase 1 (ADR-006) |
+| **Database Access Layer** | PostgreSQL Driver / ORM | Prisma ORM with type-safe client and migration tooling | ✅ Resolved in Phase 1 (ADR-006) |
+| **Authentication Strategy** | JWT / Managed Auth | Custom Node/Express JWT with bcrypt + server-side RBAC | ✅ Resolved in Phase 2 (ADR-007) |
+| **Calendar Integration Approach** | Personal Calendar Export | Direct Google Calendar API (OAuth) vs. Downloadable `.ics` calendar file generation | ⏳ Pending confirmation in Phase 4 |
+| **Object File Storage** | Cloud Object Storage | Cloudinary (simple image uploads) vs. AWS S3 (direct binary/PDF storage) | ⏳ Pending confirmation in Phase 4 |
+| **Transactional Email Service** | Cloud Email API | Resend vs. SendGrid vs. Amazon SES | ⏳ Pending confirmation in Phase 4 |
 | **Certificate PDF Engine** | Server-side PDF generation | PDFKit vs. Puppeteer vs. HTML-to-PDF micro-template | ⏳ Pending confirmation in Phase 4 |
 | **Deployment Target** | Institutional / Cloud-Portable Hosting | **Primary:** College-managed server/infrastructure (subject to institutional approval, campus IT/security policies, and server availability). <br>**Alternative:** Approved cloud hosting environment (e.g., Vercel, Render/Railway, managed PostgreSQL) if institutional hosting is unavailable or not permitted. <br>*Design requirement:* Architecture must remain deployment-portable without vendor lock-in. | ⏳ Pending institutional confirmation & IT policy review |

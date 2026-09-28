@@ -1,0 +1,125 @@
+const express = require('express');
+const eventController = require('../controllers/event.controller');
+const { authenticate, optionalAuthenticate } = require('../middleware/auth.middleware');
+const { requireRole } = require('../middleware/rbac.middleware');
+
+const router = express.Router();
+
+// -----------------------------------------------------------------------------
+// Explicit Workflow & Specific Sub-Paths First (to prevent route parameter shadowing)
+// -----------------------------------------------------------------------------
+
+// GET /api/v1/events/published - Student & Public Discovery
+router.get(
+  '/published',
+  optionalAuthenticate,
+  (req, res, next) => eventController.getPublishedEvents(req, res, next)
+);
+
+// GET /api/v1/events/pending-approval - Admin Review Queue
+router.get(
+  '/pending-approval',
+  authenticate,
+  requireRole('ADMIN'),
+  (req, res, next) => eventController.getPendingEvents(req, res, next)
+);
+
+// GET /api/v1/events/my-community - Community Head View Own Events
+router.get(
+  '/my-community',
+  authenticate,
+  requireRole('COMMUNITY_HEAD'),
+  (req, res, next) => eventController.getMyCommunityEvents(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// Event Creation (COMMUNITY_HEAD or ADMIN)
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events - Create new event draft
+router.post(
+  '/',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => eventController.createEvent(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// Event State Transition Routes
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events/:eventId/submit - Community Head submits DRAFT for approval
+router.post(
+  '/:eventId/submit',
+  authenticate,
+  requireRole('COMMUNITY_HEAD'),
+  (req, res, next) => eventController.submitEvent(req, res, next)
+);
+
+// POST /api/v1/events/:eventId/approve - Admin approves PENDING_APPROVAL -> PUBLISHED
+router.post(
+  '/:eventId/approve',
+  authenticate,
+  requireRole('ADMIN'),
+  (req, res, next) => eventController.approveEvent(req, res, next)
+);
+
+// POST /api/v1/events/:eventId/reject - Admin returns PENDING_APPROVAL -> DRAFT
+router.post(
+  '/:eventId/reject',
+  authenticate,
+  requireRole('ADMIN'),
+  (req, res, next) => eventController.rejectEvent(req, res, next)
+);
+
+// POST /api/v1/events/:eventId/return-to-draft - Admin return to draft alias
+router.post(
+  '/:eventId/return-to-draft',
+  authenticate,
+  requireRole('ADMIN'),
+  (req, res, next) => eventController.rejectEvent(req, res, next)
+);
+
+// PATCH /api/v1/events/:eventId - Community Head / Admin edit DRAFT event
+router.patch(
+  '/:eventId',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => eventController.updateEvent(req, res, next)
+);
+
+// PUT /api/v1/events/:eventId - Community Head / Admin edit DRAFT event (alias)
+router.put(
+  '/:eventId',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => eventController.updateEvent(req, res, next)
+);
+
+// PATCH /api/v1/events/:eventId/status - Admin status update (Contract compliance)
+router.patch(
+  '/:eventId/status',
+  authenticate,
+  requireRole('ADMIN'),
+  (req, res, next) => eventController.updateStatus(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// General Event Discovery & Detail Routes
+// -----------------------------------------------------------------------------
+
+// GET /api/v1/events - Public list of published events (or filtered)
+router.get(
+  '/',
+  optionalAuthenticate,
+  (req, res, next) => eventController.getPublishedEvents(req, res, next)
+);
+
+// GET /api/v1/events/:eventId - Detail view
+router.get(
+  '/:eventId',
+  optionalAuthenticate,
+  (req, res, next) => eventController.getEventById(req, res, next)
+);
+
+module.exports = router;
