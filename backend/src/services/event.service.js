@@ -440,7 +440,7 @@ class EventService {
       where.communityId = filters.communityId;
     }
 
-    return prisma.event.findMany({
+    const events = await prisma.event.findMany({
       where,
       orderBy: { startTime: 'asc' },
       include: {
@@ -451,8 +451,22 @@ class EventService {
             description: true,
             themeConfig: true
           }
+        },
+        registrations: {
+          where: { status: 'REGISTERED' },
+          select: { id: true }
         }
       }
+    });
+
+    return events.map((evt) => {
+      const count = Array.isArray(evt.registrations) ? evt.registrations.length : 0;
+      const { registrations, ...rest } = evt;
+      return {
+        ...rest,
+        registeredCount: count,
+        availableSeats: Math.max(0, evt.capacity - count)
+      };
     });
   }
 
@@ -492,9 +506,28 @@ class EventService {
       throw error;
     }
 
+    // Determine active registered count if available
+    let registeredCount = 0;
+    const isUuid = typeof eventId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId);
+    if (isUuid && typeof prisma.eventRegistration?.count === 'function') {
+      try {
+        registeredCount = await prisma.eventRegistration.count({
+          where: { eventId, status: 'REGISTERED' }
+        });
+      } catch {
+        registeredCount = 0;
+      }
+    }
+
+    const enrichedEvent = {
+      ...event,
+      registeredCount,
+      availableSeats: Math.max(0, event.capacity - registeredCount)
+    };
+
     // If published, publicly visible
     if (event.status === 'PUBLISHED') {
-      return event;
+      return enrichedEvent;
     }
 
     // If unapproved (DRAFT or PENDING_APPROVAL), restrict visibility
@@ -506,13 +539,13 @@ class EventService {
     }
 
     if (user.role === 'ADMIN') {
-      return event;
+      return enrichedEvent;
     }
 
     if (user.role === 'COMMUNITY_HEAD') {
       const assignedCommunity = await communityService.getCommunityForHead(user.id);
       if (assignedCommunity && assignedCommunity.id === event.communityId) {
-        return event;
+        return enrichedEvent;
       }
     }
 

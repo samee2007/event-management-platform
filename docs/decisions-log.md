@@ -96,6 +96,20 @@
 
 ---
 
+### ADR-009: Concurrency-Safe Student Event Registration & Overlap Prevention
+- **Status:** Accepted & Implemented (Phase 4A)
+- **Date:** 2026-09-28
+- **Context:** Student event registration requires mathematical guarantees against seat quota overages during sudden registration spikes, prevention of duplicate registrations, server-side detection of overlapping schedule conflicts across independent societies, and strictly scoped attendee roster visibility.
+- **Decision:**
+  1. **Atomic Capacity & Concurrency Protection:** Registrations execute within database transactions enforcing seat limits. PostgreSQL row-level locking (`SELECT ... FOR UPDATE`) is applied to the target event row, paired with process-level event mutexing, ensuring serialized capacity evaluation and zero overbooking without introducing Redis or external queues.
+  2. **Duplicate Registration Prevention:** Enforced via composite unique constraint `UNIQUE (event_id, user_id)` on `event_registrations`. Re-registration following prior cancellation updates the existing record back to `REGISTERED` within the atomic transaction if capacity allows.
+  3. **Time-Conflict Validation:** Server-side schedule overlap check (`existing.startTime < new.endTime AND existing.endTime > new.startTime`) evaluates all active `REGISTERED` events for the student. Conflicting signups are rejected with HTTP 409 `EVENT_TIME_CONFLICT`. Cancelled registrations are explicitly excluded from conflict checks.
+  4. **Strict Student Identity & Scoping:** Identity is derived exclusively from validated JWT claims (`req.user.id`). Students cannot register on behalf of other users, view another student's registrations, or cancel registrations after an event has begun.
+  5. **Attendee Roster RBAC:** Community Heads are restricted to viewing rosters (`GET /api/v1/events/:id/roster`) for events belonging exclusively to their assigned community. System Admins maintain platform-wide roster oversight.
+- **Consequence:** Completely prevents overbooking and double-booking bugs, guarantees ACID integrity in pure PostgreSQL + Prisma, and satisfies all collegiate event governance policies.
+
+---
+
 ## ⏳ Architectural & Domain Choices Pending Confirmation
 
 The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation**:

@@ -49,6 +49,14 @@ export default function App() {
   // Student state
   const [publishedEvents, setPublishedEvents] = useState([]);
   const [studentCommunities, setStudentCommunities] = useState([]);
+  const [studentTab, setStudentTab] = useState('DISCOVER'); // 'DISCOVER' | 'MY_EVENTS'
+  const [myRegistrations, setMyRegistrations] = useState([]);
+  const [selectedEventForDetail, setSelectedEventForDetail] = useState(null);
+  const [registerLoading, setRegisterLoading] = useState(false);
+
+  // Roster inspection modal state (Community Head & Admin)
+  const [rosterModalData, setRosterModalData] = useState(null);
+  const [rosterLoading, setRosterLoading] = useState(false);
 
   // Clear alert after 5 seconds
   useEffect(() => {
@@ -181,10 +189,63 @@ export default function App() {
       const eventsRes = await authFetch('/events/published');
       setPublishedEvents(eventsRes.data);
 
+      const regsRes = await authFetch('/registrations/my-registrations');
+      setMyRegistrations(regsRes.data);
+
       const commRes = await authFetch('/communities');
       setStudentCommunities(commRes.data);
     } catch (err) {
       setAlert({ type: 'error', message: `Student Data Error: ${err.message}` });
+    }
+  };
+
+  // Student: Register for an event
+  const handleRegister = async (eventId) => {
+    setRegisterLoading(true);
+    setAlert(null);
+    try {
+      const res = await authFetch(`/events/${eventId}/register`, { method: 'POST' });
+      setAlert({ type: 'success', message: `🎉 ${res.message || 'Successfully registered for event!'}` });
+      await loadStudentData();
+      if (selectedEventForDetail && selectedEventForDetail.id === eventId) {
+        setSelectedEventForDetail(null);
+      }
+    } catch (err) {
+      setAlert({ type: 'error', message: err.message });
+    } finally {
+      setRegisterLoading(false);
+    }
+  };
+
+  // Student: Cancel active registration
+  const handleCancelRegistration = async (eventId) => {
+    if (!window.confirm('Are you sure you want to cancel your registration? Your seat will be released.')) {
+      return;
+    }
+    setAlert(null);
+    try {
+      const res = await authFetch(`/events/${eventId}/cancel`, { method: 'POST' });
+      setAlert({ type: 'success', message: `✓ ${res.message || 'Registration cancelled successfully.'}` });
+      await loadStudentData();
+      if (selectedEventForDetail && selectedEventForDetail.id === eventId) {
+        setSelectedEventForDetail(null);
+      }
+    } catch (err) {
+      setAlert({ type: 'error', message: err.message });
+    }
+  };
+
+  // Roster Viewer (Community Head & Admin)
+  const handleViewRoster = async (eventId) => {
+    setRosterLoading(true);
+    setAlert(null);
+    try {
+      const res = await authFetch(`/events/${eventId}/roster`);
+      setRosterModalData(res.data);
+    } catch (err) {
+      setAlert({ type: 'error', message: `Roster Error: ${err.message}` });
+    } finally {
+      setRosterLoading(false);
     }
   };
 
@@ -702,8 +763,17 @@ export default function App() {
                           </div>
                         )}
                         {evt.status === 'PUBLISHED' && (
-                          <div style={{ fontSize: '0.8rem', color: 'var(--color-success)', textAlign: 'center', fontWeight: 600, padding: '0.35rem 0' }}>
-                            ✓ Published / Live on Student Portal
+                          <div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--color-success)', textAlign: 'center', fontWeight: 600, padding: '0.35rem 0' }}>
+                              ✓ Published / Live on Student Portal
+                            </div>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              style={{ width: '100%', marginTop: '0.4rem' }}
+                              onClick={() => handleViewRoster(evt.id)}
+                            >
+                              👥 View Attendee Roster
+                            </button>
                           </div>
                         )}
                       </div>
@@ -845,107 +915,531 @@ export default function App() {
         {/* ------------------------------------------------------------- */}
         {user && user.role === 'STUDENT' && (
           <div>
-            {/* Student Discovery Header */}
+            {/* Student Portal Header */}
             <div className="card" style={{ background: 'linear-gradient(135deg, #0f172a, #1e293b)', color: 'white' }}>
               <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#38bdf8' }}>
                 Collegiate Student Portal
               </span>
               <h1 style={{ fontSize: '1.75rem', fontWeight: 700, margin: '0.35rem 0' }}>
-                Discover Society Events
+                Society Events & Registrations
               </h1>
               <p style={{ opacity: 0.85, fontSize: '0.95rem' }}>
-                Explore approved collegiate workshops, hackathons, and activities.
+                Discover campus workshops, hackathons, and activities. Secure your seat seamlessly.
               </p>
             </div>
 
-            {/* Published Events Listing */}
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <h2 className="card-title">Live & Published Events</h2>
-                  <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-                    Only events formally approved and published by Admin are visible here.
-                  </p>
-                </div>
-                <span className="status-pill published">
-                  {publishedEvents.length} Events Live
-                </span>
-              </div>
+            {/* Navigation Tabs */}
+            <div className="tab-nav">
+              <button
+                className={`tab-nav-btn ${studentTab === 'DISCOVER' ? 'active' : ''}`}
+                onClick={() => setStudentTab('DISCOVER')}
+              >
+                🗓 Discover Events ({publishedEvents.length})
+              </button>
+              <button
+                className={`tab-nav-btn ${studentTab === 'MY_EVENTS' ? 'active' : ''}`}
+                onClick={() => setStudentTab('MY_EVENTS')}
+              >
+                🎟 My Registered Events ({myRegistrations.filter((r) => r.status === 'REGISTERED').length})
+              </button>
+            </div>
 
-              {publishedEvents.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)' }}>
-                  <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📅</div>
-                  <div style={{ fontWeight: 600 }}>No published events currently available.</div>
-                  <div style={{ fontSize: '0.85rem' }}>
-                    Draft and pending approval events are hidden from the student view until approved by Admin.
+            {/* TAB 1: EVENT DISCOVERY */}
+            {studentTab === 'DISCOVER' && (
+              <div>
+                <div className="card">
+                  <div className="card-header">
+                    <div>
+                      <h2 className="card-title">Live & Published Events</h2>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                        All collegiate events formally approved and open for registration.
+                      </p>
+                    </div>
+                    <span className="status-pill published">
+                      {publishedEvents.length} Events Live
+                    </span>
+                  </div>
+
+                  {publishedEvents.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)' }}>
+                      <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📅</div>
+                      <div style={{ fontWeight: 600 }}>No published events currently available.</div>
+                      <div style={{ fontSize: '0.85rem' }}>
+                        Check back later as societies publish new workshops and competitions.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="event-grid">
+                      {publishedEvents.map((evt) => {
+                        const isRegistered = myRegistrations.some(
+                          (r) => r.eventId === evt.id && r.status === 'REGISTERED'
+                        );
+                        const isDeadlinePassed = new Date() > new Date(evt.registrationDeadline);
+                        const isFull = evt.availableSeats !== undefined ? evt.availableSeats <= 0 : false;
+
+                        return (
+                          <div key={evt.id} className="event-card">
+                            <div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                                <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-primary)' }}>
+                                  🏛 {evt.community ? evt.community.name : 'Collegiate Event'}
+                                </span>
+                                <span className="status-pill published">PUBLISHED</span>
+                              </div>
+
+                              <h3 style={{ fontSize: '1.15rem', fontWeight: 600, marginBottom: '0.35rem' }}>{evt.title}</h3>
+                              <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
+                                {evt.description}
+                              </p>
+
+                              <div className="meta-row">
+                                <span className="meta-item">📍 {evt.venue}</span>
+                                <span className="meta-item">🎯 {evt.category}</span>
+                                <span className="meta-item">
+                                  📅 {new Date(evt.startTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                </span>
+                                <span className="meta-item">
+                                  ⏳ Cutoff: {new Date(evt.registrationDeadline).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                                </span>
+                              </div>
+
+                              {/* Real-time Seat Availability Badge */}
+                              <div style={{ margin: '0.5rem 0', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                                {isFull ? (
+                                  <span className="seats-badge seats-full">🔴 Event Full (0 seats left)</span>
+                                ) : (evt.availableSeats ?? evt.capacity) <= 5 ? (
+                                  <span className="seats-badge seats-limited">
+                                    🟡 Limited ({evt.availableSeats ?? evt.capacity} seats left)
+                                  </span>
+                                ) : (
+                                  <span className="seats-badge seats-available">
+                                    🟢 {evt.availableSeats ?? evt.capacity} / {evt.capacity} seats available
+                                  </span>
+                                )}
+
+                                {evt.isCertificateEnabled && (
+                                  <span className="meta-item" style={{ color: '#059669', fontWeight: 600, fontSize: '0.75rem' }}>
+                                    📜 Certificate Eligible
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', gap: '0.5rem' }}>
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1 }}
+                                onClick={() => setSelectedEventForDetail(evt)}
+                              >
+                                View Details
+                              </button>
+
+                              {isRegistered ? (
+                                <div style={{ display: 'flex', gap: '0.35rem', flex: 1 }}>
+                                  <span
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: '0.8rem',
+                                      color: 'var(--color-success)',
+                                      fontWeight: 600,
+                                      padding: '0 0.5rem',
+                                      background: '#ecfdf5',
+                                      borderRadius: '6px',
+                                      flex: 1
+                                    }}
+                                  >
+                                    ✓ Registered
+                                  </span>
+                                  <button
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => handleCancelRegistration(evt.id)}
+                                    title="Cancel Registration"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : isDeadlinePassed ? (
+                                <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} disabled>
+                                  Deadline Passed
+                                </button>
+                              ) : isFull ? (
+                                <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} disabled>
+                                  Event Full
+                                </button>
+                              ) : (
+                                <button
+                                  className="btn btn-primary btn-sm"
+                                  style={{ flex: 1 }}
+                                  disabled={registerLoading}
+                                  onClick={() => handleRegister(evt.id)}
+                                >
+                                  {registerLoading ? 'Registering...' : 'Register Now'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Active Societies Directory */}
+                <div className="card">
+                  <div className="card-header">
+                    <h2 className="card-title">Active Collegiate Societies</h2>
+                  </div>
+                  <div className="event-grid">
+                    {studentCommunities.map((c) => (
+                      <div key={c.id} style={{ border: '1px solid var(--color-border)', padding: '1.25rem', borderRadius: '8px', background: 'white' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                          <h4 style={{ fontWeight: 600 }}>{c.name}</h4>
+                          <span className="status-pill published">ACTIVE</span>
+                        </div>
+                        <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>{c.description}</p>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              ) : (
-                <div className="event-grid">
-                  {publishedEvents.map((evt) => (
-                    <div key={evt.id} className="event-card">
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
-                          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-primary)' }}>
-                            🏛 {evt.community ? evt.community.name : 'Collegiate Event'}
-                          </span>
-                          <span className="status-pill published">PUBLISHED</span>
-                        </div>
+              </div>
+            )}
 
-                        <h3 style={{ fontSize: '1.15rem', fontWeight: 600, marginBottom: '0.35rem' }}>{evt.title}</h3>
-                        <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
-                          {evt.description}
-                        </p>
+            {/* TAB 2: MY EVENTS / REGISTRATIONS */}
+            {studentTab === 'MY_EVENTS' && (
+              <div>
+                <div className="card">
+                  <div className="card-header">
+                    <div>
+                      <h2 className="card-title">My Registered Events</h2>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                        All events you have signed up for across collegiate societies.
+                      </p>
+                    </div>
+                    <span className="badge" style={{ background: '#ecfdf5', color: '#059669', padding: '0.25rem 0.75rem', borderRadius: '9999px', fontWeight: 600 }}>
+                      {myRegistrations.filter((r) => r.status === 'REGISTERED').length} Active
+                    </span>
+                  </div>
 
-                        <div className="meta-row">
-                          <span className="meta-item">📍 {evt.venue}</span>
-                          <span className="meta-item">👥 Capacity: {evt.capacity} seats</span>
-                          <span className="meta-item">🎯 Category: {evt.category}</span>
-                          <span className="meta-item">
-                            📅 {new Date(evt.startTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
-                          </span>
-                          <span className="meta-item">
-                            ⏳ Register By: {new Date(evt.registrationDeadline).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
-                          </span>
-                          {evt.isCertificateEnabled && (
-                            <span className="meta-item" style={{ color: '#059669', fontWeight: 600 }}>
-                              📜 Certificate Eligible
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem' }}>
-                        <button
-                          className="btn btn-primary btn-sm"
-                          style={{ width: '100%' }}
-                          disabled
-                          title="Registration will be implemented in Phase 4"
-                        >
-                          Registration Opens in Phase 4
+                  {myRegistrations.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)' }}>
+                      <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>🎟</div>
+                      <div style={{ fontWeight: 600 }}>You haven't registered for any events yet.</div>
+                      <div style={{ fontSize: '0.85rem', marginTop: '0.5rem' }}>
+                        <button className="btn btn-primary btn-sm" onClick={() => setStudentTab('DISCOVER')}>
+                          Browse Published Events →
                         </button>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                  ) : (
+                    <div>
+                      {/* Active Upcoming Registrations */}
+                      <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--color-primary)' }}>
+                        📌 Upcoming Active Registrations
+                      </h3>
 
-            {/* Active Societies Directory */}
-            <div className="card">
-              <div className="card-header">
-                <h2 className="card-title">Active Collegiate Societies</h2>
-              </div>
-              <div className="event-grid">
-                {studentCommunities.map((c) => (
-                  <div key={c.id} style={{ border: '1px solid var(--color-border)', padding: '1.25rem', borderRadius: '8px', background: 'white' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-                      <h4 style={{ fontWeight: 600 }}>{c.name}</h4>
-                      <span className="status-pill published">ACTIVE</span>
+                      {myRegistrations.filter((r) => r.status === 'REGISTERED').length === 0 ? (
+                        <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1.5rem' }}>
+                          No upcoming active registrations.
+                        </p>
+                      ) : (
+                        <div className="event-grid" style={{ marginBottom: '2rem' }}>
+                          {myRegistrations
+                            .filter((r) => r.status === 'REGISTERED')
+                            .map((reg) => (
+                              <div key={reg.id} className="event-card" style={{ borderColor: '#86efac' }}>
+                                <div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-primary)' }}>
+                                      🏛 {reg.event?.community?.name || 'Society Event'}
+                                    </span>
+                                    <span className="status-pill published">CONFIRMED</span>
+                                  </div>
+
+                                  <h4 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                                    {reg.event?.title}
+                                  </h4>
+                                  <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
+                                    {reg.event?.description}
+                                  </p>
+
+                                  <div className="meta-row">
+                                    <span className="meta-item">📍 {reg.event?.venue}</span>
+                                    <span className="meta-item">
+                                      📅 {new Date(reg.event?.startTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                    </span>
+                                    <span className="meta-item">
+                                      ⏱ Ends: {new Date(reg.event?.endTime).toLocaleString([], { timeStyle: 'short' })}
+                                    </span>
+                                    <span className="meta-item" style={{ color: '#059669' }}>
+                                      ✓ Registered on {new Date(reg.registeredAt).toLocaleDateString()}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', justifyContent: 'flex-end' }}>
+                                  <button
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => handleCancelRegistration(reg.eventId)}
+                                  >
+                                    Cancel Registration
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+
+                      {/* Cancelled Registrations */}
+                      {myRegistrations.some((r) => r.status === 'CANCELLED') && (
+                        <div>
+                          <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--color-text-muted)' }}>
+                            Cancelled Registrations
+                          </h3>
+                          <div className="event-grid">
+                            {myRegistrations
+                              .filter((r) => r.status === 'CANCELLED')
+                              .map((reg) => (
+                                <div key={reg.id} className="event-card" style={{ opacity: 0.75, background: '#f8fafc' }}>
+                                  <div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                                      <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-text-muted)' }}>
+                                        🏛 {reg.event?.community?.name || 'Society Event'}
+                                      </span>
+                                      <span className="status-pill cancelled">CANCELLED</span>
+                                    </div>
+                                    <h4 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                                      {reg.event?.title}
+                                    </h4>
+                                    <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                                      Cancelled on {reg.cancelledAt ? new Date(reg.cancelledAt).toLocaleDateString() : 'N/A'}
+                                    </p>
+                                  </div>
+                                  <div style={{ marginTop: '0.5rem' }}>
+                                    <button
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => handleRegister(reg.eventId)}
+                                    >
+                                      Re-Register
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>{c.description}</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* MODAL 1: EVENT DETAIL VIEW                                    */}
+        {/* ------------------------------------------------------------- */}
+        {selectedEventForDetail && (
+          <div className="modal-backdrop" onClick={() => setSelectedEventForDetail(null)}>
+            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
+                    {selectedEventForDetail.category} • {selectedEventForDetail.community?.name}
+                  </span>
+                  <h3 style={{ fontSize: '1.35rem', fontWeight: 700, margin: '0.2rem 0' }}>
+                    {selectedEventForDetail.title}
+                  </h3>
+                </div>
+                <button
+                  style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                  onClick={() => setSelectedEventForDetail(null)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="modal-body">
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <h4 style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
+                    About This Event
+                  </h4>
+                  <p style={{ fontSize: '0.95rem', lineHeight: 1.6 }}>{selectedEventForDetail.description}</p>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', background: '#f8fafc', padding: '1rem', borderRadius: '8px', marginBottom: '1.25rem' }}>
+                  <div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>📍 VENUE</div>
+                    <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{selectedEventForDetail.venue}</div>
                   </div>
-                ))}
+                  <div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>📅 DATE & TIME</div>
+                    <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>
+                      {new Date(selectedEventForDetail.startTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                      to {new Date(selectedEventForDetail.endTime).toLocaleString([], { timeStyle: 'short' })}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>⏳ REGISTRATION DEADLINE</div>
+                    <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>
+                      {new Date(selectedEventForDetail.registrationDeadline).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>👥 CAPACITY & SEATS</div>
+                    <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>
+                      {selectedEventForDetail.availableSeats ?? selectedEventForDetail.capacity} seats remaining
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                      Total Capacity: {selectedEventForDetail.capacity}
+                    </div>
+                  </div>
+                </div>
+
+                {selectedEventForDetail.eligibility && (
+                  <div style={{ marginBottom: '1rem', fontSize: '0.9rem' }}>
+                    <strong>Eligibility:</strong> {selectedEventForDetail.eligibility}
+                  </div>
+                )}
+
+                {selectedEventForDetail.isCertificateEnabled && (
+                  <div style={{ padding: '0.75rem', background: '#ecfdf5', borderRadius: '6px', color: '#059669', fontSize: '0.85rem', fontWeight: 600 }}>
+                    📜 Official Certificate of Attendance provided upon verification.
+                  </div>
+                )}
+              </div>
+
+              <div className="modal-footer">
+                <button className="btn btn-secondary btn-sm" onClick={() => setSelectedEventForDetail(null)}>
+                  Close
+                </button>
+
+                {myRegistrations.some((r) => r.eventId === selectedEventForDetail.id && r.status === 'REGISTERED') ? (
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--color-success)', fontWeight: 600, fontSize: '0.85rem' }}>
+                      ✓ You are registered
+                    </span>
+                    <button
+                      className="btn btn-danger btn-sm"
+                      onClick={() => handleCancelRegistration(selectedEventForDetail.id)}
+                    >
+                      Cancel Registration
+                    </button>
+                  </div>
+                ) : new Date() > new Date(selectedEventForDetail.registrationDeadline) ? (
+                  <button className="btn btn-secondary btn-sm" disabled>
+                    Registration Closed
+                  </button>
+                ) : (selectedEventForDetail.availableSeats !== undefined && selectedEventForDetail.availableSeats <= 0) ? (
+                  <button className="btn btn-secondary btn-sm" disabled>
+                    Event Full
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={registerLoading}
+                    onClick={() => handleRegister(selectedEventForDetail.id)}
+                  >
+                    {registerLoading ? 'Processing...' : 'Register for Event'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* MODAL 2: EVENT ATTENDEE ROSTER VIEW (Heads & Admin)           */}
+        {/* ------------------------------------------------------------- */}
+        {rosterModalData && (
+          <div className="modal-backdrop" onClick={() => setRosterModalData(null)}>
+            <div className="modal-content" style={{ maxWidth: '750px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
+                    👥 Official Attendee Roster
+                  </span>
+                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                    {rosterModalData.eventTitle}
+                  </h3>
+                </div>
+                <button
+                  style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                  onClick={() => setRosterModalData(null)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="modal-body">
+                {/* Roster Stats */}
+                <div style={{ display: 'flex', gap: '1rem', background: '#f8fafc', padding: '1rem', borderRadius: '8px', marginBottom: '1.25rem' }}>
+                  <div style={{ flex: 1, textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-primary)' }}>
+                      {rosterModalData.capacity}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Total Capacity</div>
+                  </div>
+                  <div style={{ flex: 1, textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-success)' }}>
+                      {rosterModalData.activeCount}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Confirmed Attendees</div>
+                  </div>
+                  <div style={{ flex: 1, textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#d97706' }}>
+                      {rosterModalData.availableSeats}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Seats Remaining</div>
+                  </div>
+                </div>
+
+                {/* Attendees Table */}
+                {rosterModalData.registrations.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
+                    No students have registered for this event yet.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                      <thead>
+                        <tr style={{ background: '#f1f5f9', textAlign: 'left', borderBottom: '1px solid var(--color-border)' }}>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>#</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Student Name</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Email</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Registered At</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rosterModalData.registrations.map((reg, idx) => (
+                          <tr key={reg.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                            <td style={{ padding: '0.5rem 0.75rem', color: 'var(--color-text-muted)' }}>{idx + 1}</td>
+                            <td style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}>{reg.user?.name || 'Student'}</td>
+                            <td style={{ padding: '0.5rem 0.75rem', color: 'var(--color-text-muted)' }}>{reg.user?.email}</td>
+                            <td style={{ padding: '0.5rem 0.75rem', color: 'var(--color-text-muted)' }}>
+                              {new Date(reg.registeredAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                            </td>
+                            <td style={{ padding: '0.5rem 0.75rem' }}>
+                              <span className={`status-pill ${reg.status.toLowerCase()}`}>
+                                {reg.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="modal-footer">
+                <button className="btn btn-secondary btn-sm" onClick={() => setRosterModalData(null)}>
+                  Close
+                </button>
               </div>
             </div>
           </div>

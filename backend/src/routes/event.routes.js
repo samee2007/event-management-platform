@@ -1,5 +1,6 @@
 const express = require('express');
 const eventController = require('../controllers/event.controller');
+const registrationController = require('../controllers/registration.controller');
 const { authenticate, optionalAuthenticate } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/rbac.middleware');
 
@@ -102,6 +103,34 @@ router.patch(
   authenticate,
   requireRole('ADMIN'),
   (req, res, next) => eventController.updateStatus(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// Event Registration Routes (STUDENT) & Roster Routes (COMMUNITY_HEAD, ADMIN)
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events/:eventId/register - Student event signup
+router.post(
+  '/:eventId/register',
+  authenticate,
+  requireRole('STUDENT'),
+  (req, res, next) => registrationController.register(req, res, next)
+);
+
+// POST /api/v1/events/:eventId/cancel - Student cancel registration
+router.post(
+  '/:eventId/cancel',
+  authenticate,
+  requireRole('STUDENT'),
+  (req, res, next) => registrationController.cancel(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/roster - Attendee roster (Community Head own community, Admin all)
+router.get(
+  '/:eventId/roster',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => registrationController.getEventRoster(req, res, next)
 );
 
 // -----------------------------------------------------------------------------
