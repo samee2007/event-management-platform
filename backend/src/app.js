@@ -6,6 +6,7 @@ const authRoutes = require('./routes/auth.routes');
 const communityRoutes = require('./routes/community.routes');
 const eventRoutes = require('./routes/event.routes');
 const registrationRoutes = require('./routes/registration.routes');
+const attendanceRoutes = require('./routes/attendance.routes');
 
 const app = express();
 
@@ -24,6 +25,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/communities', communityRoutes);
 app.use('/api/v1/communities', communityRoutes);
+app.use('/api/events', attendanceRoutes);
+app.use('/api/v1/events', attendanceRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/v1/events', eventRoutes);
 app.use('/api/registrations', registrationRoutes);

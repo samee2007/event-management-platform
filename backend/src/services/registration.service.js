@@ -317,7 +317,25 @@ class RegistrationService {
       }
     });
 
-    return registrations;
+    // Query student's recorded attendance records to enrich registrations
+    const attendances = await prisma.attendance.findMany({
+      where: { userId: user.id }
+    });
+    const attMap = new Map();
+    attendances.forEach((a) => attMap.set(a.eventId, a));
+
+    return registrations.map((reg) => {
+      const att = attMap.get(reg.eventId);
+      return {
+        ...reg,
+        attendanceStatus: att ? att.status : 'NOT_MARKED',
+        attendance: att ? {
+          id: att.id,
+          status: att.status,
+          markedAt: att.markedAt
+        } : null
+      };
+    });
   }
 
   /**
@@ -329,8 +347,8 @@ class RegistrationService {
    * @returns {Promise<object>} Event metadata and attendee roster list
    */
   async getEventRoster(user, eventId) {
-    if (!user || (user.role !== 'COMMUNITY_HEAD' && user.role !== 'ADMIN')) {
-      const error = new Error('Access denied: Only Community Heads and Admins can view attendee rosters');
+    if (!user || (user.role !== 'COMMUNITY_HEAD' && user.role !== 'ADMIN' && user.role !== 'ATTENDANCE_COORDINATOR')) {
+      const error = new Error('Access denied: Only Community Heads, Admins, and Attendance Coordinators can view attendee rosters');
       error.code = 'FORBIDDEN';
       error.status = 403;
       throw error;
@@ -376,7 +394,22 @@ class RegistrationService {
       }
     });
 
+    const attendances = await prisma.attendance.findMany({
+      where: { eventId }
+    });
+    const attMap = new Map();
+    attendances.forEach((a) => attMap.set(a.userId, a));
+
     const activeCount = registrations.filter((r) => r.status === 'REGISTERED').length;
+
+    const enrichedRegistrations = registrations.map((reg) => {
+      const att = attMap.get(reg.userId);
+      return {
+        ...reg,
+        attendanceStatus: att ? att.status : 'NOT_MARKED',
+        markedAt: att ? att.markedAt : null
+      };
+    });
 
     return {
       eventId: event.id,
@@ -385,7 +418,7 @@ class RegistrationService {
       capacity: event.capacity,
       activeCount,
       availableSeats: Math.max(0, event.capacity - activeCount),
-      registrations
+      registrations: enrichedRegistrations
     };
   }
 }

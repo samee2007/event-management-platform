@@ -1,6 +1,7 @@
 const express = require('express');
 const eventController = require('../controllers/event.controller');
 const registrationController = require('../controllers/registration.controller');
+const attendanceRoutes = require('./attendance.routes');
 const { authenticate, optionalAuthenticate } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/rbac.middleware');
 
@@ -125,13 +126,18 @@ router.post(
   (req, res, next) => registrationController.cancel(req, res, next)
 );
 
-// GET /api/v1/events/:eventId/roster - Attendee roster (Community Head own community, Admin all)
+// GET /api/v1/events/:eventId/roster - Attendee roster (Community Head own community, Coordinator & Admin all)
 router.get(
   '/:eventId/roster',
   authenticate,
-  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  requireRole('COMMUNITY_HEAD', 'ADMIN', 'ATTENDANCE_COORDINATOR'),
   (req, res, next) => registrationController.getEventRoster(req, res, next)
 );
+
+// -----------------------------------------------------------------------------
+// Attendance Routes
+// -----------------------------------------------------------------------------
+router.use('/', attendanceRoutes);
 
 // -----------------------------------------------------------------------------
 // General Event Discovery & Detail Routes

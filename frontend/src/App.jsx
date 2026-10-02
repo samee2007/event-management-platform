@@ -42,9 +42,13 @@ export default function App() {
 
   // Admin state
   const [pendingEvents, setPendingEvents] = useState([]);
+  const [adminPublishedEvents, setAdminPublishedEvents] = useState([]);
   const [allCommunities, setAllCommunities] = useState([]);
   const [newCommunity, setNewCommunity] = useState({ name: '', description: '' });
   const [assignHeadData, setAssignHeadData] = useState({ communityId: '', userId: '' });
+
+  // Attendance Coordinator state
+  const [coordinatorEvents, setCoordinatorEvents] = useState([]);
 
   // Student state
   const [publishedEvents, setPublishedEvents] = useState([]);
@@ -54,9 +58,10 @@ export default function App() {
   const [selectedEventForDetail, setSelectedEventForDetail] = useState(null);
   const [registerLoading, setRegisterLoading] = useState(false);
 
-  // Roster inspection modal state (Community Head & Admin)
+  // Roster & Attendance modal state (Community Head, Admin & Attendance Coordinator)
   const [rosterModalData, setRosterModalData] = useState(null);
   const [rosterLoading, setRosterLoading] = useState(false);
+  const [markingStudentId, setMarkingStudentId] = useState(null);
 
   // Clear alert after 5 seconds
   useEffect(() => {
@@ -137,6 +142,10 @@ export default function App() {
       setEmail('head.coding@college.edu');
       setPassword('DevPass123!');
       setLoginRoleTab('COMMUNITY_HEAD');
+    } else if (role === 'ATTENDANCE_COORDINATOR') {
+      setEmail('coordinator@college.edu');
+      setPassword('DevPass123!');
+      setLoginRoleTab('ATTENDANCE_COORDINATOR');
     } else {
       setEmail('student@college.edu');
       setPassword('DevPass123!');
@@ -154,8 +163,20 @@ export default function App() {
       loadAdminData();
     } else if (user.role === 'STUDENT') {
       loadStudentData();
+    } else if (user.role === 'ATTENDANCE_COORDINATOR') {
+      loadCoordinatorData();
     }
   }, [token, user]);
+
+  // Attendance Coordinator Data Loader
+  const loadCoordinatorData = async () => {
+    try {
+      const eventsRes = await authFetch('/events/published');
+      setCoordinatorEvents(eventsRes.data);
+    } catch (err) {
+      setAlert({ type: 'error', message: `Coordinator Data Error: ${err.message}` });
+    }
+  };
 
   // Community Head Data Loader
   const loadCommunityHeadData = async () => {
@@ -178,6 +199,9 @@ export default function App() {
 
       const commRes = await authFetch('/communities');
       setAllCommunities(commRes.data);
+
+      const publishedRes = await authFetch('/events/published');
+      setAdminPublishedEvents(publishedRes.data);
     } catch (err) {
       setAlert({ type: 'error', message: `Admin Data Error: ${err.message}` });
     }
@@ -235,7 +259,7 @@ export default function App() {
     }
   };
 
-  // Roster Viewer (Community Head & Admin)
+  // Roster & Attendance Viewer (Community Head, Admin & Attendance Coordinator)
   const handleViewRoster = async (eventId) => {
     setRosterLoading(true);
     setAlert(null);
@@ -246,6 +270,26 @@ export default function App() {
       setAlert({ type: 'error', message: `Roster Error: ${err.message}` });
     } finally {
       setRosterLoading(false);
+    }
+  };
+
+  // Mark Student Attendance Present
+  const handleMarkAttendance = async (eventId, studentId) => {
+    setMarkingStudentId(studentId);
+    try {
+      const res = await authFetch(`/events/${eventId}/attendance/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ studentId })
+      });
+      setAlert({ type: 'success', message: res.message || 'Attendance marked PRESENT successfully!' });
+      await handleViewRoster(eventId);
+      if (user?.role === 'ATTENDANCE_COORDINATOR') {
+        loadCoordinatorData();
+      }
+    } catch (err) {
+      setAlert({ type: 'error', message: `Attendance Marking Error: ${err.message}` });
+    } finally {
+      setMarkingStudentId(null);
     }
   };
 
@@ -487,6 +531,13 @@ export default function App() {
                 >
                   Admin Portal
                 </button>
+                <button
+                  type="button"
+                  className={`login-tab ${loginRoleTab === 'ATTENDANCE_COORDINATOR' ? 'active' : ''}`}
+                  onClick={() => quickFillCredentials('ATTENDANCE_COORDINATOR')}
+                >
+                  Coordinator
+                </button>
               </div>
 
               {/* Review MVP 1-Click Fill Helper */}
@@ -501,6 +552,9 @@ export default function App() {
                   </button>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('STUDENT')}>
                     Fill Student
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('ATTENDANCE_COORDINATOR')}>
+                    Fill Coordinator
                   </button>
                 </div>
               </div>
@@ -907,6 +961,58 @@ export default function App() {
                 ))}
               </div>
             </div>
+
+            {/* Published Events (Check-in & Roster Oversight) */}
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">Live Published Events (Roster & Attendance Oversight)</h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                    Access attendee rosters, check capacity, and conduct manual check-in verification.
+                  </p>
+                </div>
+                <span className="status-pill published">
+                  {adminPublishedEvents.length} Events Live
+                </span>
+              </div>
+
+              {adminPublishedEvents.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
+                  No published events currently available.
+                </div>
+              ) : (
+                <div className="event-grid">
+                  {adminPublishedEvents.map((evt) => (
+                    <div key={evt.id} className="event-card">
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-primary)' }}>
+                            🏛 {evt.community ? evt.community.name : 'Society Event'}
+                          </span>
+                          <span className="status-pill published">PUBLISHED</span>
+                        </div>
+                        <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.35rem' }}>{evt.title}</h3>
+                        <div className="meta-row">
+                          <span className="meta-item">📍 {evt.venue}</span>
+                          <span className="meta-item">👥 Capacity: {evt.capacity}</span>
+                          <span className="meta-item">📅 {new Date(evt.startTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
+                        </div>
+                      </div>
+                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ width: '100%' }}
+                          onClick={() => handleViewRoster(evt.id)}
+                        >
+                          📋 View Roster & Attendance
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1176,6 +1282,23 @@ export default function App() {
                                       ✓ Registered on {new Date(reg.registeredAt).toLocaleDateString()}
                                     </span>
                                   </div>
+
+                                  {/* Student Real-time Attendance Status */}
+                                  <div style={{ marginTop: '0.65rem' }}>
+                                    {reg.attendanceStatus === 'PRESENT' ? (
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#059669', background: '#ecfdf5', padding: '0.3rem 0.6rem', borderRadius: '6px', fontWeight: 600, fontSize: '0.825rem', border: '1px solid #a7f3d0' }}>
+                                        ✓ Attendance: PRESENT (Verified)
+                                      </span>
+                                    ) : reg.attendanceStatus === 'ABSENT' ? (
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#dc2626', background: '#fef2f2', padding: '0.3rem 0.6rem', borderRadius: '6px', fontWeight: 600, fontSize: '0.825rem', border: '1px solid #fecaca' }}>
+                                        ⚠ Attendance: ABSENT
+                                      </span>
+                                    ) : (
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#64748b', background: '#f1f5f9', padding: '0.3rem 0.6rem', borderRadius: '6px', fontSize: '0.825rem', border: '1px solid #e2e8f0' }}>
+                                        ⏳ Attendance: Not Marked (Venue Check-In Required)
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
 
                                 <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', justifyContent: 'flex-end' }}>
@@ -1234,6 +1357,86 @@ export default function App() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* VIEW 5: ATTENDANCE COORDINATOR DASHBOARD                     */}
+        {/* ------------------------------------------------------------- */}
+        {user && user.role === 'ATTENDANCE_COORDINATOR' && (
+          <div>
+            {/* Coordinator Header */}
+            <div className="card" style={{ background: 'linear-gradient(135deg, #065f46, #059669)', color: 'white' }}>
+              <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', opacity: 0.85 }}>
+                Entry Point Venue Authority
+              </span>
+              <h1 style={{ fontSize: '1.75rem', fontWeight: 700, margin: '0.35rem 0' }}>
+                Attendance Coordinator Check-In Portal
+              </h1>
+              <p style={{ opacity: 0.9, fontSize: '0.95rem' }}>
+                Verify registered students and conduct real-time venue check-ins.
+              </p>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">Campus Events Open for Attendance Check-In</h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                    Open an event to view registered students and mark attendance as PRESENT.
+                  </p>
+                </div>
+                <span className="status-pill published">
+                  {coordinatorEvents.length} Active Events
+                </span>
+              </div>
+
+              {coordinatorEvents.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)' }}>
+                  <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📋</div>
+                  <div style={{ fontWeight: 600 }}>No published events currently available for check-in.</div>
+                </div>
+              ) : (
+                <div className="event-grid">
+                  {coordinatorEvents.map((evt) => (
+                    <div key={evt.id} className="event-card">
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-primary)' }}>
+                            🏛 {evt.community ? evt.community.name : 'Society Event'}
+                          </span>
+                          <span className="status-pill published">PUBLISHED</span>
+                        </div>
+
+                        <h3 style={{ fontSize: '1.15rem', fontWeight: 600, marginBottom: '0.35rem' }}>{evt.title}</h3>
+                        <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
+                          {evt.description}
+                        </p>
+
+                        <div className="meta-row">
+                          <span className="meta-item">📍 {evt.venue}</span>
+                          <span className="meta-item">👥 Capacity: {evt.capacity}</span>
+                          <span className="meta-item">
+                            📅 {new Date(evt.startTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          style={{ width: '100%' }}
+                          onClick={() => handleViewRoster(evt.id)}
+                        >
+                          📋 Open Check-In Roster
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1310,6 +1513,24 @@ export default function App() {
                     📜 Official Certificate of Attendance provided upon verification.
                   </div>
                 )}
+
+                {/* Personal Attendance Status for Registered Student */}
+                {(() => {
+                  const reg = myRegistrations.find((r) => r.eventId === selectedEventForDetail.id && r.status === 'REGISTERED');
+                  if (!reg) return null;
+                  return (
+                    <div style={{ marginTop: '1rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '6px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--color-text-main)' }}>Your Attendance Status:</span>
+                      {reg.attendanceStatus === 'PRESENT' ? (
+                        <span style={{ color: 'var(--color-success)', fontWeight: 600, fontSize: '0.85rem' }}>🟢 PRESENT (Verified)</span>
+                      ) : reg.attendanceStatus === 'ABSENT' ? (
+                        <span style={{ color: '#dc2626', fontWeight: 600, fontSize: '0.85rem' }}>🔴 ABSENT</span>
+                      ) : (
+                        <span style={{ color: '#64748b', fontSize: '0.85rem' }}>⏳ Not Marked (Check-in at venue)</span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="modal-footer">
@@ -1352,44 +1573,61 @@ export default function App() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* MODAL 2: EVENT ATTENDEE ROSTER VIEW (Heads & Admin)           */}
+        {/* MODAL 2: EVENT ATTENDEE ROSTER & CHECK-IN                     */}
         {/* ------------------------------------------------------------- */}
         {rosterModalData && (
           <div className="modal-backdrop" onClick={() => setRosterModalData(null)}>
-            <div className="modal-content" style={{ maxWidth: '750px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-content" style={{ maxWidth: '850px' }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <div>
                   <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
-                    👥 Official Attendee Roster
+                    👥 Official Attendee Roster & Venue Check-In
                   </span>
                   <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
                     {rosterModalData.eventTitle}
                   </h3>
                 </div>
-                <button
-                  style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-                  onClick={() => setRosterModalData(null)}
-                >
-                  ✕
-                </button>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={rosterLoading}
+                    onClick={() => handleViewRoster(rosterModalData.eventId)}
+                    title="Reload latest check-in data from server"
+                  >
+                    {rosterLoading ? 'Refreshing...' : '🔄 Refresh Roster'}
+                  </button>
+                  <button
+                    style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                    onClick={() => setRosterModalData(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
 
               <div className="modal-body">
-                {/* Roster Stats */}
-                <div style={{ display: 'flex', gap: '1rem', background: '#f8fafc', padding: '1rem', borderRadius: '8px', marginBottom: '1.25rem' }}>
-                  <div style={{ flex: 1, textAlign: 'center' }}>
+                {/* Roster & Attendance Stats */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem', background: '#f8fafc', padding: '1rem', borderRadius: '8px', marginBottom: '1.25rem' }}>
+                  <div style={{ textAlign: 'center' }}>
                     <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-primary)' }}>
                       {rosterModalData.capacity}
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Total Capacity</div>
                   </div>
-                  <div style={{ flex: 1, textAlign: 'center' }}>
-                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-success)' }}>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#2563eb' }}>
                       {rosterModalData.activeCount}
                     </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Confirmed Attendees</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Confirmed Registrations</div>
                   </div>
-                  <div style={{ flex: 1, textAlign: 'center' }}>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-success)' }}>
+                      {rosterModalData.registrations.filter((r) => r.attendanceStatus === 'PRESENT').length}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Verified Present</div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
                     <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#d97706' }}>
                       {rosterModalData.availableSeats}
                     </div>
@@ -1397,7 +1635,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Attendees Table */}
+                {/* Attendees Check-In Table */}
                 {rosterModalData.registrations.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
                     No students have registered for this event yet.
@@ -1411,7 +1649,9 @@ export default function App() {
                           <th style={{ padding: '0.5rem 0.75rem' }}>Student Name</th>
                           <th style={{ padding: '0.5rem 0.75rem' }}>Email</th>
                           <th style={{ padding: '0.5rem 0.75rem' }}>Registered At</th>
-                          <th style={{ padding: '0.5rem 0.75rem' }}>Status</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Registration</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Attendance</th>
+                          <th style={{ padding: '0.5rem 0.75rem' }}>Action</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1427,6 +1667,31 @@ export default function App() {
                               <span className={`status-pill ${reg.status.toLowerCase()}`}>
                                 {reg.status}
                               </span>
+                            </td>
+                            <td style={{ padding: '0.5rem 0.75rem' }}>
+                              {reg.attendanceStatus === 'PRESENT' ? (
+                                <span className="status-pill published">✓ PRESENT</span>
+                              ) : reg.attendanceStatus === 'ABSENT' ? (
+                                <span className="status-pill cancelled">ABSENT</span>
+                              ) : (
+                                <span style={{ color: '#64748b', fontSize: '0.8rem', fontWeight: 500 }}>⚪ Not Marked</span>
+                              )}
+                            </td>
+                            <td style={{ padding: '0.5rem 0.75rem' }}>
+                              {reg.status === 'CANCELLED' ? (
+                                <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>Registration Cancelled</span>
+                              ) : reg.attendanceStatus === 'PRESENT' ? (
+                                <span style={{ color: 'var(--color-success)', fontWeight: 600, fontSize: '0.8rem' }}>✓ Verified</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-success btn-sm"
+                                  disabled={markingStudentId === reg.user?.id}
+                                  onClick={() => handleMarkAttendance(rosterModalData.eventId, reg.user?.id)}
+                                >
+                                  {markingStudentId === reg.user?.id ? 'Marking...' : 'Mark Present'}
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}

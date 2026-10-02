@@ -127,7 +127,7 @@
 | `POST` | `/api/v1/events/:eventId/register` | `STUDENT` | Register for an event. **Validates:** (1) seat capacity with row-lock, (2) duplicate registration, and (3) time conflict against active registered events (`EVENT_TIME_CONFLICT`). |
 | `POST` | `/api/v1/events/:eventId/cancel` | `STUDENT` | Cancel an active registration to release a seat. |
 | `GET` | `/api/v1/registrations/my-registrations` | `STUDENT` | Get list of events current student has registered for ("My Events"). |
-| `GET` | `/api/v1/events/:eventId/roster` | `COMMUNITY_HEAD`, `ADMIN` | View list of all registered students for an event (scoped to community). |
+| `GET` | `/api/v1/events/:eventId/roster` | `ATTENDANCE_COORDINATOR`, `COMMUNITY_HEAD`, `ADMIN` | View list of all registered students for an event (scoped to community for Heads). |
 
 ---
 
@@ -137,8 +137,8 @@
 
 | Method | Endpoint | Access Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/events/:eventId/attendance/verify` | `COMMUNITY_HEAD`, `ADMIN` | Mark a student present (manual check-in by roll number/ID as core MVP; QR check-in as advanced). |
-| `GET` | `/api/v1/events/:eventId/attendance` | `COMMUNITY_HEAD`, `ADMIN` | Retrieve attendance log/roster for an event. |
+| `POST` | `/api/v1/events/:eventId/attendance/verify` | `ATTENDANCE_COORDINATOR`, `COMMUNITY_HEAD`, `ADMIN` | Mark a student present (manual roster check-in by student ID). Idempotent. |
+| `GET` | `/api/v1/events/:eventId/attendance` | `ATTENDANCE_COORDINATOR`, `COMMUNITY_HEAD`, `ADMIN` | Retrieve attendance log/roster for an event. |
 | `GET` | `/api/v1/events/:eventId/attendance/my-status` | `STUDENT` | Check personal attendance verification status for an event. |
 
 ---

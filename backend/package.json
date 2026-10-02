@@ -6,10 +6,11 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node src/tests/auth.test.js && node src/tests/community_event.test.js && node src/tests/registration.test.js",
+    "test": "node src/tests/auth.test.js && node src/tests/community_event.test.js && node src/tests/registration.test.js && node src/tests/attendance.test.js",
     "test:auth": "node src/tests/auth.test.js",
     "test:events": "node src/tests/community_event.test.js",
     "test:registration": "node src/tests/registration.test.js",
+    "test:attendance": "node src/tests/attendance.test.js",
     "seed": "node prisma/seed.js",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",

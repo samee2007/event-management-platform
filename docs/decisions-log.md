@@ -110,6 +110,21 @@
 
 ---
 
+### ADR-010: Manual Attendance Verification and Role Scoping
+- **Status:** Accepted & Implemented (Phase 4B)
+- **Date:** 2026-10-01
+- **Context:** Attendance marking and verification requires strict authorization, validation of active student registration, idempotency, and role-based visibility control without premature QR, certificate, or external service dependencies.
+- **Decision:**
+  1. **Manual Roster Check-In Workflow:** Implemented manual check-in verification allowing authorized event operators (`ADMIN`, assigned `COMMUNITY_HEAD`, and `ATTENDANCE_COORDINATOR`) to mark registered students `PRESENT` via `POST /api/v1/events/:eventId/attendance/verify`.
+  2. **Strict Registration Validation:** Attendance can only be recorded for students with an active `REGISTERED` status for that event. Non-registered students and students with cancelled registrations are rejected (`STUDENT_NOT_REGISTERED` / `REGISTRATION_CANCELLED`).
+  3. **Event Lifecycle Preconditions:** Attendance verification is strictly permitted on published or completed event records; draft, pending approval, and cancelled events reject attendance marking.
+  4. **Idempotency & Unique Constraint Safety:** Leverages the existing Prisma schema composite constraint `@@unique([eventId, userId])`. Repeated check-in attempts for an already marked student safely return HTTP 200 with `isAlreadyMarked: true` without creating duplicate records.
+  5. **Strict RBAC & Scoped Visibility:** `ADMIN` maintains platform-wide check-in and audit visibility. `COMMUNITY_HEAD` is strictly scoped to events belonging to their assigned community. `ATTENDANCE_COORDINATOR` holds designated check-in and roster review permissions without general event management capabilities. `STUDENT` users are strictly restricted to querying their personal attendance status (`GET /api/v1/events/:eventId/attendance/my-status`).
+  6. **Zero Database Migrations:** Reuses the existing Prisma `Attendance` model and initial migration (`20260927000000_init`) with zero schema adjustments.
+- **Consequence:** Guarantees tamper-resistant, audit-trailed attendance records with clear `markedBy` attribution while preserving complete system simplicity and zero external service overhead.
+
+---
+
 ## ⏳ Architectural & Domain Choices Pending Confirmation
 
 The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation**:

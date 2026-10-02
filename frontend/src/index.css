@@ -105,6 +105,7 @@ body {
 .role-pill.admin { background: #fee2e2; color: #991b1b; }
 .role-pill.community_head { background: #fef3c7; color: #92400e; }
 .role-pill.student { background: #dbeafe; color: #1e40af; }
+.role-pill.attendance_coordinator { background: #d1fae5; color: #065f46; }
 
 /* Status Badges */
 .status-pill {
