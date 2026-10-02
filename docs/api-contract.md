@@ -159,8 +159,9 @@
 
 | Method | Endpoint | Access Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/events/:eventId/certificates/generate` | `COMMUNITY_HEAD`, `ADMIN` | **Core:** Trigger automated certificate generation for eligible verified attendees. |
+| `POST` | `/api/v1/events/:eventId/certificates/generate` | `COMMUNITY_HEAD`, `ADMIN` | **Core:** Trigger automated certificate generation for eligible verified attendees. Idempotent. |
 | `GET` | `/api/v1/certificates/my-certificates` | `STUDENT` | **Core:** List all certificates awarded to the logged-in student ("My Certificates"). |
+| `GET` | `/api/v1/certificates/:certificateId/download` | Authenticated (Owner `STUDENT`, `COMMUNITY_HEAD`, `ADMIN`) | **Core:** Download/stream generated PDF certificate. Enforces strict ownership/RBAC. |
 | `GET` | `/api/v1/certificates/:uuid/verify` | Public | **Future Enhancement (Section 11.4):** Publicly verify authenticity of a certificate using its unique token. |
 
 ---

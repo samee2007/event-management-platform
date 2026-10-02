@@ -6,11 +6,12 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node src/tests/auth.test.js && node src/tests/community_event.test.js && node src/tests/registration.test.js && node src/tests/attendance.test.js",
+    "test": "node src/tests/auth.test.js && node src/tests/community_event.test.js && node src/tests/registration.test.js && node src/tests/attendance.test.js && node src/tests/certificate.test.js",
     "test:auth": "node src/tests/auth.test.js",
     "test:events": "node src/tests/community_event.test.js",
     "test:registration": "node src/tests/registration.test.js",
     "test:attendance": "node src/tests/attendance.test.js",
+    "test:certificates": "node src/tests/certificate.test.js",
     "seed": "node prisma/seed.js",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",
@@ -34,7 +35,8 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.3"
+    "jsonwebtoken": "^9.0.3",
+    "pdfkit": "^0.20.2"
   },
   "devDependencies": {
     "prisma": "^5.22.0"

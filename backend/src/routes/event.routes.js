@@ -2,6 +2,7 @@ const express = require('express');
 const eventController = require('../controllers/event.controller');
 const registrationController = require('../controllers/registration.controller');
 const attendanceRoutes = require('./attendance.routes');
+const certificateController = require('../controllers/certificate.controller');
 const { authenticate, optionalAuthenticate } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/rbac.middleware');
 
@@ -138,6 +139,26 @@ router.get(
 // Attendance Routes
 // -----------------------------------------------------------------------------
 router.use('/', attendanceRoutes);
+
+// -----------------------------------------------------------------------------
+// Certificate Routes
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events/:eventId/certificates/generate - Generate certificates for eligible attendees
+router.post(
+  '/:eventId/certificates/generate',
+  authenticate,
+  requireRole('ADMIN', 'COMMUNITY_HEAD'),
+  (req, res, next) => certificateController.generateCertificates(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/certificates - View certificates issued for event
+router.get(
+  '/:eventId/certificates',
+  authenticate,
+  requireRole('ADMIN', 'COMMUNITY_HEAD'),
+  (req, res, next) => certificateController.getEventCertificates(req, res, next)
+);
 
 // -----------------------------------------------------------------------------
 // General Event Discovery & Detail Routes

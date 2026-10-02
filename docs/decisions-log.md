@@ -125,6 +125,21 @@
 
 ---
 
+### ADR-011: Automated Digital Certificate Generation and Student Repository
+- **Status:** Accepted & Implemented (Phase 4C)
+- **Date:** 2026-10-02
+- **Context:** Issuing official digital credentials for event participation requires strict verification of attendee attendance, tamper-resistant PDF generation, persistent student repository storage, idempotency, and server-side RBAC without premature cloud storage, template editors, or external service dependencies.
+- **Decision:**
+  1. **Strict Attendance & Registration Eligibility:** Certificate issuance strictly requires that the student holds an active event registration (`REGISTERED`) and a verified `PRESENT` attendance record. Cancelled registrations, absent attendees, non-registered students, and events where certificates are disabled (`isCertificateEnabled = false`) are disqualified.
+  2. **Event State Preconditions:** Certificate generation is permitted exclusively for published or completed events; draft, pending approval, and cancelled events reject certificate issuance.
+  3. **Idempotent Issuance:** Enforces database uniqueness on `@@unique([eventId, userId])` and unique `certificate_number`. Repeat generation runs safely return existing credentials without duplicate database records or orphaned PDF files.
+  4. **PDF Generation Engine:** Implemented server-side PDF generation using lightweight `pdfkit`, producing professional A4 landscape certificates containing student name, event title, issuing society, event date, issue date, unique credential token, and authorized signatures.
+  5. **Local Secure Storage & Access Control:** Generated PDFs are stored in the server `uploads/certificates` directory (Git-ignored). Retrieval via `GET /api/v1/certificates/:certificateId/download` verifies ownership and role (students strictly restricted to their own certificates; Community Heads scoped to their society; Admins platform-wide).
+  6. **Zero Database Migrations:** Reuses the existing Prisma `Certificate` model and initial migration (`20260927000000_init`) with zero schema adjustments.
+- **Consequence:** Provides verifiable, durable participation credentials in a student "My Certificates" digital repository with complete data integrity and zero external service overhead.
+
+---
+
 ## ⏳ Architectural & Domain Choices Pending Confirmation
 
 The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation**:
@@ -137,5 +152,5 @@ The following technical and operational selections are documented as proposed di
 | **Calendar Integration Approach** | Personal Calendar Export | Direct Google Calendar API (OAuth) vs. Downloadable `.ics` calendar file generation | ⏳ Pending confirmation in Phase 4 |
 | **Object File Storage** | Cloud Object Storage | Cloudinary (simple image uploads) vs. AWS S3 (direct binary/PDF storage) | ⏳ Pending confirmation in Phase 4 |
 | **Transactional Email Service** | Cloud Email API | Resend vs. SendGrid vs. Amazon SES | ⏳ Pending confirmation in Phase 4 |
-| **Certificate PDF Engine** | Server-side PDF generation | PDFKit vs. Puppeteer vs. HTML-to-PDF micro-template | ⏳ Pending confirmation in Phase 4 |
+| **Certificate PDF Engine** | Server-side PDF generation | PDFKit vs. Puppeteer vs. HTML-to-PDF micro-template | ✅ Resolved in Phase 4 (ADR-011, PDFKit) |
 | **Deployment Target** | Institutional / Cloud-Portable Hosting | **Primary:** College-managed server/infrastructure (subject to institutional approval, campus IT/security policies, and server availability). <br>**Alternative:** Approved cloud hosting environment (e.g., Vercel, Render/Railway, managed PostgreSQL) if institutional hosting is unavailable or not permitted. <br>*Design requirement:* Architecture must remain deployment-portable without vendor lock-in. | ⏳ Pending institutional confirmation & IT policy review |

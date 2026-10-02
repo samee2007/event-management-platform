@@ -63,6 +63,12 @@ export default function App() {
   const [rosterLoading, setRosterLoading] = useState(false);
   const [markingStudentId, setMarkingStudentId] = useState(null);
 
+  // Certificate state
+  const [myCertificates, setMyCertificates] = useState([]);
+  const [certificatesLoading, setCertificatesLoading] = useState(false);
+  const [certGenSummary, setCertGenSummary] = useState(null);
+  const [generatingCertEventId, setGeneratingCertEventId] = useState(null);
+
   // Clear alert after 5 seconds
   useEffect(() => {
     if (alert) {
@@ -218,8 +224,77 @@ export default function App() {
 
       const commRes = await authFetch('/communities');
       setStudentCommunities(commRes.data);
+
+      loadStudentCertificates();
     } catch (err) {
       setAlert({ type: 'error', message: `Student Data Error: ${err.message}` });
+    }
+  };
+
+  // Student Certificate Loader
+  const loadStudentCertificates = async () => {
+    setCertificatesLoading(true);
+    try {
+      const certRes = await authFetch('/certificates/my-certificates');
+      setMyCertificates(certRes.data || []);
+    } catch (err) {
+      setAlert({ type: 'error', message: `Certificates Error: ${err.message}` });
+    } finally {
+      setCertificatesLoading(false);
+    }
+  };
+
+  // Generate Certificates (Admin & Community Head)
+  const handleGenerateCertificates = async (eventId) => {
+    setGeneratingCertEventId(eventId);
+    setAlert(null);
+    try {
+      const res = await authFetch(`/events/${eventId}/certificates/generate`, {
+        method: 'POST'
+      });
+      setCertGenSummary(res.data);
+      setAlert({
+        type: 'success',
+        message: `Certificates processed: ${res.data.newlyGenerated} newly issued, ${res.data.alreadyExisted} already existed (${res.data.totalEligible} eligible).`
+      });
+      // If roster modal is currently open, refresh roster
+      if (rosterModalData && rosterModalData.eventId === eventId) {
+        handleViewRoster(eventId);
+      }
+    } catch (err) {
+      setAlert({ type: 'error', message: `Certificate Generation Error: ${err.message}` });
+    } finally {
+      setGeneratingCertEventId(null);
+    }
+  };
+
+  // Download / View Certificate
+  const handleDownloadCertificate = async (certificateId, certNumber, disposition = 'attachment') => {
+    try {
+      const res = await fetch(`${API_BASE}/certificates/${certificateId}/download?disposition=${disposition}`, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error?.message || 'Certificate download failed');
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      if (disposition === 'inline') {
+        window.open(url, '_blank');
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Certificate-${certNumber || certificateId}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      }
+    } catch (err) {
+      setAlert({ type: 'error', message: `Certificate Download Error: ${err.message}` });
     }
   };
 
@@ -821,13 +896,27 @@ export default function App() {
                             <div style={{ fontSize: '0.8rem', color: 'var(--color-success)', textAlign: 'center', fontWeight: 600, padding: '0.35rem 0' }}>
                               ✓ Published / Live on Student Portal
                             </div>
-                            <button
-                              className="btn btn-secondary btn-sm"
-                              style={{ width: '100%', marginTop: '0.4rem' }}
-                              onClick={() => handleViewRoster(evt.id)}
-                            >
-                              👥 View Attendee Roster
-                            </button>
+                            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.4rem' }}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1 }}
+                                onClick={() => handleViewRoster(evt.id)}
+                              >
+                                👥 Attendee Roster
+                              </button>
+                              {evt.isCertificateEnabled && (
+                                <button
+                                  type="button"
+                                  className="btn btn-success btn-sm"
+                                  style={{ flex: 1 }}
+                                  disabled={generatingCertEventId === evt.id}
+                                  onClick={() => handleGenerateCertificates(evt.id)}
+                                >
+                                  {generatingCertEventId === evt.id ? 'Generating...' : '📜 Certificates'}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -998,15 +1087,26 @@ export default function App() {
                           <span className="meta-item">📅 {new Date(evt.startTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
                         </div>
                       </div>
-                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem' }}>
+                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', gap: '0.5rem' }}>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          style={{ width: '100%' }}
+                          style={{ flex: 1 }}
                           onClick={() => handleViewRoster(evt.id)}
                         >
-                          📋 View Roster & Attendance
+                          📋 View Roster
                         </button>
+                        {evt.isCertificateEnabled && (
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            style={{ flex: 1 }}
+                            disabled={generatingCertEventId === evt.id}
+                            onClick={() => handleGenerateCertificates(evt.id)}
+                          >
+                            {generatingCertEventId === evt.id ? 'Generating...' : '📜 Issue Certs'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1047,6 +1147,15 @@ export default function App() {
                 onClick={() => setStudentTab('MY_EVENTS')}
               >
                 🎟 My Registered Events ({myRegistrations.filter((r) => r.status === 'REGISTERED').length})
+              </button>
+              <button
+                className={`tab-nav-btn ${studentTab === 'MY_CERTIFICATES' ? 'active' : ''}`}
+                onClick={() => {
+                  setStudentTab('MY_CERTIFICATES');
+                  loadStudentCertificates();
+                }}
+              >
+                📜 My Certificates ({myCertificates.length})
               </button>
             </div>
 
@@ -1357,6 +1466,106 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* TAB 3: MY CERTIFICATES */}
+            {studentTab === 'MY_CERTIFICATES' && (
+              <div>
+                <div className="card">
+                  <div className="card-header">
+                    <div>
+                      <h2 className="card-title">My Verified Digital Certificates</h2>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                        Permanent credentials awarded for verified attendance in collegiate society events.
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={certificatesLoading}
+                        onClick={loadStudentCertificates}
+                      >
+                        {certificatesLoading ? 'Refreshing...' : '🔄 Refresh'}
+                      </button>
+                      <span className="badge" style={{ background: '#dbeafe', color: '#1e40af', padding: '0.25rem 0.75rem', borderRadius: '9999px', fontWeight: 600 }}>
+                        {myCertificates.length} Issued
+                      </span>
+                    </div>
+                  </div>
+
+                  {myCertificates.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)' }}>
+                      <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>📜</div>
+                      <div style={{ fontWeight: 600, fontSize: '1.1rem' }}>No Certificates Earned Yet</div>
+                      <div style={{ fontSize: '0.85rem', marginTop: '0.35rem', maxWidth: '450px', margin: '0.35rem auto 1rem' }}>
+                        Certificates are automatically generated and awarded after you attend and check in to certificate-enabled events.
+                      </div>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setStudentTab('DISCOVER')}>
+                        Discover Eligible Events →
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="event-grid">
+                      {myCertificates.map((cert) => (
+                        <div key={cert.id} className="event-card" style={{ border: '1.5px solid #93c5fd', background: 'linear-gradient(to bottom, #ffffff, #f8fafc)' }}>
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-primary)' }}>
+                                🏛 {cert.event?.community?.name || 'Collegiate Society'}
+                              </span>
+                              <span className="status-pill published">
+                                ✓ {cert.status || 'ISSUED'}
+                              </span>
+                            </div>
+
+                            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.35rem', color: '#0f172a' }}>
+                              {cert.event?.title}
+                            </h3>
+                            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
+                              {cert.event?.description}
+                            </p>
+
+                            <div className="meta-row">
+                              <span className="meta-item">📍 {cert.event?.venue}</span>
+                              <span className="meta-item">
+                                📅 Event: {new Date(cert.event?.startTime).toLocaleDateString([], { dateStyle: 'medium' })}
+                              </span>
+                              <span className="meta-item">
+                                🕒 Awarded: {new Date(cert.issuedAt).toLocaleDateString([], { dateStyle: 'medium' })}
+                              </span>
+                            </div>
+
+                            <div style={{ marginTop: '0.75rem', background: '#f1f5f9', padding: '0.5rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', fontFamily: 'monospace', color: '#1e3a8a', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span>🆔 <strong>{cert.certificateNumber}</strong></span>
+                              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Verified Credential</span>
+                            </div>
+                          </div>
+
+                          <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', gap: '0.5rem' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ flex: 1 }}
+                              onClick={() => handleDownloadCertificate(cert.id, cert.certificateNumber, 'inline')}
+                            >
+                              👁️ View PDF
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ flex: 1 }}
+                              onClick={() => handleDownloadCertificate(cert.id, cert.certificateNumber, 'attachment')}
+                            >
+                              📥 Download PDF
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1588,6 +1797,17 @@ export default function App() {
                   </h3>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                  {(user.role === 'ADMIN' || user.role === 'COMMUNITY_HEAD') && (
+                    <button
+                      type="button"
+                      className="btn btn-success btn-sm"
+                      disabled={generatingCertEventId === rosterModalData.eventId}
+                      onClick={() => handleGenerateCertificates(rosterModalData.eventId)}
+                      title="Issue participation certificates for all verified attendees"
+                    >
+                      {generatingCertEventId === rosterModalData.eventId ? 'Generating...' : '📜 Issue Certificates'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -1704,6 +1924,80 @@ export default function App() {
               <div className="modal-footer">
                 <button className="btn btn-secondary btn-sm" onClick={() => setRosterModalData(null)}>
                   Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* MODAL 3: CERTIFICATE GENERATION SUMMARY                       */}
+        {/* ------------------------------------------------------------- */}
+        {certGenSummary && (
+          <div className="modal-backdrop" onClick={() => setCertGenSummary(null)}>
+            <div className="modal-content" style={{ maxWidth: '600px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
+                    📜 Official Certificate Issuance Summary
+                  </span>
+                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                    {certGenSummary.eventTitle}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                  onClick={() => setCertGenSummary(null)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="modal-body">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem', marginBottom: '1.25rem' }}>
+                  <div style={{ background: '#ecfdf5', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid #a7f3d0' }}>
+                    <div style={{ fontSize: '1.85rem', fontWeight: 700, color: '#059669' }}>
+                      {certGenSummary.newlyGenerated}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#065f46' }}>
+                      Newly Generated Certificates
+                    </div>
+                  </div>
+                  <div style={{ background: '#eff6ff', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid #bfdbfe' }}>
+                    <div style={{ fontSize: '1.85rem', fontWeight: 700, color: '#1d4ed8' }}>
+                      {certGenSummary.alreadyExisted}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e40af' }}>
+                      Already Issued (Idempotent)
+                    </div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid var(--color-border)' }}>
+                    <div style={{ fontSize: '1.85rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {certGenSummary.totalEligible}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                      Total Eligible (Registered + Present)
+                    </div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid var(--color-border)' }}>
+                    <div style={{ fontSize: '1.85rem', fontWeight: 700, color: '#64748b' }}>
+                      {certGenSummary.skipped}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                      Not Eligible (Absent / Cancelled)
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: '0.85rem', color: '#475569', background: '#f1f5f9', padding: '0.75rem', borderRadius: '6px', lineHeight: 1.5 }}>
+                  💡 <strong>Idempotency Note:</strong> Generated certificates are permanently preserved in the student digital repository with unique certificate numbers and PDF documents. Repeated executions safely prevent duplicate records.
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setCertGenSummary(null)}>
+                  Close Summary
                 </button>
               </div>
             </div>
