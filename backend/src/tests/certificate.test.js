@@ -30,6 +30,9 @@ const { signAccessToken } = require('../utils/jwt');
  *  P. Student cannot access another student's certificate
  *  Q. Certificate download/view endpoint enforces ownership/RBAC
  *  Section 13: Physical PDF asset verification (file exists, non-empty, cleanup)
+ *  R. Future PUBLISHED event rejects certificate generation (EVENT_NOT_COMPLETED)
+ *  S. Ongoing PUBLISHED event rejects certificate generation (EVENT_NOT_COMPLETED)
+ *  T. Concluded PUBLISHED event (current time >= endTime) permits certificate generation
  */
 
 async function runCertificateTests() {
@@ -172,11 +175,11 @@ async function runCertificateTests() {
       description: 'Annual flagship hackathon',
       category: 'Technical',
       venue: 'Auditorium Hall',
-      startTime: new Date('2028-10-15T09:00:00Z'),
-      endTime: new Date('2028-10-15T18:00:00Z'),
+      startTime: new Date('2026-09-01T09:00:00Z'),
+      endTime: new Date('2026-09-01T18:00:00Z'),
       capacity: 100,
-      registrationDeadline: new Date('2028-10-14T23:59:59Z'),
-      status: 'PUBLISHED',
+      registrationDeadline: new Date('2026-08-31T23:59:59Z'),
+      status: 'COMPLETED',
       isCertificateEnabled: true
     },
     {
@@ -187,11 +190,11 @@ async function runCertificateTests() {
       description: 'Annual cultural dance showcase',
       category: 'Cultural',
       venue: 'Dance Studio',
-      startTime: new Date('2028-10-20T10:00:00Z'),
-      endTime: new Date('2028-10-20T13:00:00Z'),
+      startTime: new Date('2026-09-05T10:00:00Z'),
+      endTime: new Date('2026-09-05T13:00:00Z'),
       capacity: 50,
-      registrationDeadline: new Date('2028-10-19T23:59:59Z'),
-      status: 'PUBLISHED',
+      registrationDeadline: new Date('2026-09-04T23:59:59Z'),
+      status: 'COMPLETED',
       isCertificateEnabled: true
     },
     {
@@ -202,11 +205,11 @@ async function runCertificateTests() {
       description: 'Internal workshop without certificates',
       category: 'Technical',
       venue: 'Lab 1',
-      startTime: new Date('2028-11-01T10:00:00Z'),
-      endTime: new Date('2028-11-01T12:00:00Z'),
+      startTime: new Date('2026-09-10T10:00:00Z'),
+      endTime: new Date('2026-09-10T12:00:00Z'),
       capacity: 50,
-      registrationDeadline: new Date('2028-10-31T23:59:59Z'),
-      status: 'PUBLISHED',
+      registrationDeadline: new Date('2026-09-09T23:59:59Z'),
+      status: 'COMPLETED',
       isCertificateEnabled: false
     },
     {
@@ -217,10 +220,10 @@ async function runCertificateTests() {
       description: 'Draft workshop',
       category: 'Technical',
       venue: 'Lab 2',
-      startTime: new Date('2028-11-05T10:00:00Z'),
-      endTime: new Date('2028-11-05T12:00:00Z'),
+      startTime: new Date('2026-11-05T10:00:00Z'),
+      endTime: new Date('2026-11-05T12:00:00Z'),
       capacity: 50,
-      registrationDeadline: new Date('2028-11-04T23:59:59Z'),
+      registrationDeadline: new Date('2026-11-04T23:59:59Z'),
       status: 'DRAFT',
       isCertificateEnabled: true
     },
@@ -232,23 +235,68 @@ async function runCertificateTests() {
       description: 'Cancelled due to emergency',
       category: 'Technical',
       venue: 'Lab 3',
-      startTime: new Date('2028-11-10T10:00:00Z'),
-      endTime: new Date('2028-11-10T12:00:00Z'),
+      startTime: new Date('2026-11-10T10:00:00Z'),
+      endTime: new Date('2026-11-10T12:00:00Z'),
       capacity: 50,
-      registrationDeadline: new Date('2028-11-09T23:59:59Z'),
+      registrationDeadline: new Date('2026-11-09T23:59:59Z'),
       status: 'CANCELLED',
+      isCertificateEnabled: true
+    },
+    {
+      id: 'eeee6666-6666-6666-6666-666666666666',
+      communityId: 'aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      createdBy: '22222222-2222-2222-2222-222222222222',
+      title: 'Future AI Seminar',
+      description: 'Upcoming seminar in the future',
+      category: 'Technical',
+      venue: 'Auditorium Hall',
+      startTime: new Date(Date.now() + 86400000),
+      endTime: new Date(Date.now() + 172800000),
+      capacity: 100,
+      registrationDeadline: new Date(Date.now() + 43200000),
+      status: 'PUBLISHED',
+      isCertificateEnabled: true
+    },
+    {
+      id: 'eeee7777-7777-7777-7777-777777777777',
+      communityId: 'aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      createdBy: '22222222-2222-2222-2222-222222222222',
+      title: 'Ongoing Coding Bootcamp',
+      description: 'Bootcamp currently in session',
+      category: 'Technical',
+      venue: 'Lab 1',
+      startTime: new Date(Date.now() - 3600000),
+      endTime: new Date(Date.now() + 3600000),
+      capacity: 100,
+      registrationDeadline: new Date(Date.now() - 7200000),
+      status: 'PUBLISHED',
+      isCertificateEnabled: true
+    },
+    {
+      id: 'eeee8888-8888-8888-8888-888888888888',
+      communityId: 'aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      createdBy: '22222222-2222-2222-2222-222222222222',
+      title: 'Concluded Published Web Seminar',
+      description: 'Seminar concluded in past while still status PUBLISHED',
+      category: 'Technical',
+      venue: 'Hall B',
+      startTime: new Date(Date.now() - 7200000),
+      endTime: new Date(Date.now() - 3600000),
+      capacity: 100,
+      registrationDeadline: new Date(Date.now() - 10800000),
+      status: 'PUBLISHED',
       isCertificateEnabled: true
     }
   ];
 
-  // In-memory registration data for Hackathon (event 1)
+  // In-memory registration data
   const mockRegistrations = [
     {
       id: 'reg-alice',
       eventId: 'eeee1111-1111-1111-1111-111111111111',
       userId: '44444444-4444-4444-4444-444444444441', // Alice (Eligible: registered + PRESENT)
       status: 'REGISTERED',
-      registeredAt: new Date('2028-10-01T10:00:00Z'),
+      registeredAt: new Date('2026-08-01T10:00:00Z'),
       cancelledAt: null
     },
     {
@@ -256,7 +304,7 @@ async function runCertificateTests() {
       eventId: 'eeee1111-1111-1111-1111-111111111111',
       userId: '44444444-4444-4444-4444-444444444442', // Bob (Registered + ABSENT)
       status: 'REGISTERED',
-      registeredAt: new Date('2028-10-01T10:05:00Z'),
+      registeredAt: new Date('2026-08-01T10:05:00Z'),
       cancelledAt: null
     },
     {
@@ -264,15 +312,39 @@ async function runCertificateTests() {
       eventId: 'eeee1111-1111-1111-1111-111111111111',
       userId: '44444444-4444-4444-4444-444444444443', // Charlie (Cancelled registration)
       status: 'CANCELLED',
-      registeredAt: new Date('2028-10-01T10:10:00Z'),
-      cancelledAt: new Date('2028-10-02T10:10:00Z')
+      registeredAt: new Date('2026-08-01T10:10:00Z'),
+      cancelledAt: new Date('2026-08-02T10:10:00Z')
     },
     {
       id: 'reg-dave',
       eventId: 'eeee1111-1111-1111-1111-111111111111',
       userId: '44444444-4444-4444-4444-444444444444', // Dave (Registered, NO attendance)
       status: 'REGISTERED',
-      registeredAt: new Date('2028-10-01T10:15:00Z'),
+      registeredAt: new Date('2026-08-01T10:15:00Z'),
+      cancelledAt: null
+    },
+    {
+      id: 'reg-alice-future',
+      eventId: 'eeee6666-6666-6666-6666-666666666666',
+      userId: '44444444-4444-4444-4444-444444444441',
+      status: 'REGISTERED',
+      registeredAt: new Date(Date.now() - 86400000),
+      cancelledAt: null
+    },
+    {
+      id: 'reg-alice-ongoing',
+      eventId: 'eeee7777-7777-7777-7777-777777777777',
+      userId: '44444444-4444-4444-4444-444444444441',
+      status: 'REGISTERED',
+      registeredAt: new Date(Date.now() - 86400000),
+      cancelledAt: null
+    },
+    {
+      id: 'reg-alice-concluded',
+      eventId: 'eeee8888-8888-8888-8888-888888888888',
+      userId: '44444444-4444-4444-4444-444444444441',
+      status: 'REGISTERED',
+      registeredAt: new Date(Date.now() - 86400000),
       cancelledAt: null
     }
     // Eve (4444...45) has NO registration
@@ -285,7 +357,7 @@ async function runCertificateTests() {
       eventId: 'eeee1111-1111-1111-1111-111111111111',
       userId: '44444444-4444-4444-4444-444444444441', // Alice -> PRESENT
       status: 'PRESENT',
-      markedAt: new Date('2028-10-15T09:30:00Z'),
+      markedAt: new Date('2026-09-01T09:30:00Z'),
       markedBy: '55555555-5555-5555-5555-555555555555'
     },
     {
@@ -293,7 +365,31 @@ async function runCertificateTests() {
       eventId: 'eeee1111-1111-1111-1111-111111111111',
       userId: '44444444-4444-4444-4444-444444444442', // Bob -> ABSENT
       status: 'ABSENT',
-      markedAt: new Date('2028-10-15T09:35:00Z'),
+      markedAt: new Date('2026-09-01T09:35:00Z'),
+      markedBy: '55555555-5555-5555-5555-555555555555'
+    },
+    {
+      id: 'att-alice-future',
+      eventId: 'eeee6666-6666-6666-6666-666666666666',
+      userId: '44444444-4444-4444-4444-444444444441',
+      status: 'PRESENT',
+      markedAt: new Date(),
+      markedBy: '55555555-5555-5555-5555-555555555555'
+    },
+    {
+      id: 'att-alice-ongoing',
+      eventId: 'eeee7777-7777-7777-7777-777777777777',
+      userId: '44444444-4444-4444-4444-444444444441',
+      status: 'PRESENT',
+      markedAt: new Date(),
+      markedBy: '55555555-5555-5555-5555-555555555555'
+    },
+    {
+      id: 'att-alice-concluded',
+      eventId: 'eeee8888-8888-8888-8888-888888888888',
+      userId: '44444444-4444-4444-4444-444444444441',
+      status: 'PRESENT',
+      markedAt: new Date(),
       markedBy: '55555555-5555-5555-5555-555555555555'
     }
   ];
@@ -456,6 +552,9 @@ async function runCertificateTests() {
   const certDisabledEventId = mockEvents[2].id;
   const draftEventId = mockEvents[3].id;
   const cancelledEventId = mockEvents[4].id;
+  const futureEventId = mockEvents[5].id;
+  const ongoingEventId = mockEvents[6].id;
+  const concludedPublishedEventId = mockEvents[7].id;
 
   const aliceId = mockUsers[3].id;
   const bobId = mockUsers[4].id;
@@ -805,6 +904,74 @@ async function runCertificateTests() {
       recordPass('Section 13: PDF file exists, is non-empty, and matches certificate record path');
     } catch (err) {
       recordFail('Section 13: PDF file exists, is non-empty, and matches certificate record path', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R: Future PUBLISHED event rejects certificate generation
+    // -------------------------------------------------------------------------
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/events/${futureEventId}/certificates/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${codingHeadToken}`
+        }
+      });
+      const body = await res.json();
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(body.error.code, 'EVENT_NOT_COMPLETED');
+      recordPass('Scenario R: Future event rejects certificate generation (EVENT_NOT_COMPLETED)');
+    } catch (err) {
+      recordFail('Scenario R: Future event rejects certificate generation (EVENT_NOT_COMPLETED)', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario S: Ongoing PUBLISHED event rejects certificate generation
+    // -------------------------------------------------------------------------
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/events/${ongoingEventId}/certificates/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${codingHeadToken}`
+        }
+      });
+      const body = await res.json();
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(body.error.code, 'EVENT_NOT_COMPLETED');
+      recordPass('Scenario S: Ongoing event rejects certificate generation (EVENT_NOT_COMPLETED)');
+    } catch (err) {
+      recordFail('Scenario S: Ongoing event rejects certificate generation (EVENT_NOT_COMPLETED)', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario T: Concluded PUBLISHED event (current time >= endTime) permits certificate generation
+    // -------------------------------------------------------------------------
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/events/${concludedPublishedEventId}/certificates/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${codingHeadToken}`
+        }
+      });
+      const body = await res.json();
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(body.success, true);
+      assert.strictEqual(body.data.newlyGenerated, 1);
+      assert.strictEqual(body.data.totalEligible, 1);
+      assert.strictEqual(body.data.certificates.length, 1);
+      assert.strictEqual(body.data.certificates[0].userId, aliceId);
+
+      if (body.data.certificates[0]?.certificateUrl) {
+        const sanitized = path.basename(body.data.certificates[0].certificateUrl);
+        const certDiskPath = path.resolve(__dirname, '../../uploads/certificates', sanitized);
+        createdTestPdfFiles.push(certDiskPath);
+      }
+
+      recordPass('Scenario T: Concluded PUBLISHED event allows certificate generation');
+    } catch (err) {
+      recordFail('Scenario T: Concluded PUBLISHED event allows certificate generation', err);
     }
 
   } finally {

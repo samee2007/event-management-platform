@@ -93,6 +93,17 @@ class CertificateService {
       throw error;
     }
 
+    // 4. Resource Scoping for Community Head
+    if (user.role === 'COMMUNITY_HEAD') {
+      const assignedCommunity = await communityService.getCommunityForHead(user.id);
+      if (!assignedCommunity || assignedCommunity.id !== event.communityId) {
+        const error = new Error('Access denied: You cannot generate certificates for an event belonging to another community');
+        error.code = 'FORBIDDEN';
+        error.status = 403;
+        throw error;
+      }
+    }
+
     // Event must be appropriate for certificate issuance (PUBLISHED or COMPLETED)
     if (event.status === 'DRAFT' || event.status === 'PENDING_APPROVAL') {
       const error = new Error(`Cannot generate certificates: Event is in '${event.status}' status and has not been published or concluded`);
@@ -116,15 +127,14 @@ class CertificateService {
       throw error;
     }
 
-    // 4. Resource Scoping for Community Head
-    if (user.role === 'COMMUNITY_HEAD') {
-      const assignedCommunity = await communityService.getCommunityForHead(user.id);
-      if (!assignedCommunity || assignedCommunity.id !== event.communityId) {
-        const error = new Error('Access denied: You cannot generate certificates for an event belonging to another community');
-        error.code = 'FORBIDDEN';
-        error.status = 403;
-        throw error;
-      }
+    // Event must have concluded (status COMPLETED or current time >= endTime)
+    const now = new Date();
+    const isConcluded = event.status === 'COMPLETED' || (event.endTime && now >= new Date(event.endTime));
+    if (!isConcluded) {
+      const error = new Error('Cannot generate certificates: Event has not concluded yet. Certificates can only be generated after the event has completed or ended.');
+      error.code = 'EVENT_NOT_COMPLETED';
+      error.status = 400;
+      throw error;
     }
 
     // 5. Query Registrations, Attendance Records, and Existing Certificates

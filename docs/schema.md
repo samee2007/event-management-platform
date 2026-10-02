@@ -251,7 +251,7 @@ The Centralized College Society Event Management Platform requires strict data i
   - `certificate_url` (VARCHAR(500), NOT NULL): Cloud storage path to the generated PDF.
   - `issued_at` (TIMESTAMPTZ, DEFAULT NOW()).
 - **Constraints & Rules:**
-  - **Eligibility Verification:** A certificate record can ONLY be issued if there is a corresponding valid record in `attendances` and the event has `is_certificate_enabled = TRUE`.
+  - **Eligibility Verification:** A certificate record can ONLY be issued if the student has an active `REGISTERED` status, a corresponding valid `PRESENT` record in `attendances`, the event has `is_certificate_enabled = TRUE`, and the event has concluded (`events.status == 'COMPLETED'` or `NOW() >= events.end_time`).
   - **Unique Issuance:** `UNIQUE (event_id, user_id)` guarantees each participant receives exactly one certificate per event.
 - **Relationships:**
   - Belongs to `events` (Many-to-One).
@@ -312,7 +312,7 @@ The Centralized College Society Event Management Platform requires strict data i
 | **Capacity Safeguard** | Number of confirmed registrations must not exceed `events.capacity`. | Handled via transaction row-lock (`SELECT ... FOR UPDATE`) + `CHECK (registered_count <= capacity)` |
 | **Community Following** | A student can follow a community once for "Notify Me" alerts. | `UNIQUE (user_id, community_id)` on `community_followers` |
 | **Attendance Linkage** | Attendance can only be recorded for students who possess a valid registration. | FK `registration_id` on `attendances` |
-| **Certificate Eligibility** | Certificates must only be generated for attendees with confirmed attendance. | 1:1 FK `attendance_id` on `certificates` + `UNIQUE (event_id, user_id)` |
+| **Certificate Eligibility** | Certificates must only be generated for attendees with confirmed attendance once the event has concluded (`COMPLETED` or `NOW() >= events.end_time`). | 1:1 FK `attendance_id` on `certificates` + `UNIQUE (event_id, user_id)` |
 | **Community Authorization** | Community Heads can only modify events belonging to their assigned community. | Verified through relation `community_heads (user_id, community_id)` |
 
 ---

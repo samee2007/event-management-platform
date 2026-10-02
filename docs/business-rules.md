@@ -118,8 +118,12 @@
 ## 📌 Rule 10: Automated Certificate Issuance & Repository Staging
 - **Statement:** Digital certificates are generated only when eligibility criteria are strictly satisfied and are permanently accessible to the student.
 - **Eligibility Criteria:**
-  1. The event must have `is_certificate_enabled = TRUE`.
-  2. The student must have a confirmed `attendances` record for the event.
+  1. The student has an active `REGISTERED` registration for the event.
+  2. The student has a verified `PRESENT` record in `attendances`.
+  3. The event must have `is_certificate_enabled = TRUE`.
+  4. The event has concluded: `events.status == 'COMPLETED'` or `NOW() >= events.end_time`.
+  5. The event is not cancelled (`events.status != 'CANCELLED'`).
+  6. No certificate already exists for that student/event (`UNIQUE (event_id, user_id)`).
 - **Core vs. Enhancement Staging:**
   - **Core Functionality:** Automated certificate generation containing college name, student name, event title, society name, date, unique ID, and authorized signature/seal, stored permanently in the student's "My Certificates" digital repository.
   - **Future Enhancement (Section 11.4):** A public certificate verification portal (allowing unauthenticated public lookup via `certificate_uuid`) is classified as a future enhancement rather than an MVP launch blocker.

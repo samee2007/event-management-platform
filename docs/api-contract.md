@@ -165,10 +165,11 @@
 ### 8. Certificates (`/api/v1/certificates`)
 *Scope: Certificate issuance, student retrieval, and public verification.*
 *Staging: Certificate generation and student "My Certificates" repository are Core. Public verification is a Future Enhancement.*
+*Eligibility Rules: Authenticated COMMUNITY_HEAD (own community) or ADMIN, active registration (`REGISTERED`), verified attendance (`PRESENT`), certificate enabled (`isCertificateEnabled = true`), concluded event lifecycle (`COMPLETED` or `NOW() >= events.end_time`), and idempotent duplicate prevention (`UNIQUE(eventId, userId)`).*
 
 | Method | Endpoint | Access Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/events/:eventId/certificates/generate` | `COMMUNITY_HEAD`, `ADMIN` | **Core:** Trigger automated certificate generation for eligible verified attendees. Idempotent. |
+| `POST` | `/api/v1/events/:eventId/certificates/generate` | `COMMUNITY_HEAD`, `ADMIN` | **Core:** Trigger automated certificate generation for eligible verified attendees once event has concluded (`COMPLETED` or `NOW() >= end_time`). Idempotent. |
 | `GET` | `/api/v1/certificates/my-certificates` | `STUDENT` | **Core:** List all certificates awarded to the logged-in student ("My Certificates"). |
 | `GET` | `/api/v1/certificates/:certificateId/download` | Authenticated (Owner `STUDENT`, `COMMUNITY_HEAD`, `ADMIN`) | **Core:** Download/stream generated PDF certificate. Enforces strict ownership/RBAC. |
 | `GET` | `/api/v1/certificates/:uuid/verify` | Public | **Future Enhancement (Section 11.4):** Publicly verify authenticity of a certificate using its unique token. |
