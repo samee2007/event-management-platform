@@ -23,7 +23,7 @@ const { signAccessToken } = require('../utils/jwt');
  *  I. Community Head cannot generate certificates for another community (403 FORBIDDEN)
  *  J. Admin can generate certificates platform-wide
  *  K. Student cannot generate certificates (403 FORBIDDEN)
- *  L. Attendance Coordinator cannot generate certificates (403 FORBIDDEN)
+ *  L. Event Coordinator cannot generate certificates (403 FORBIDDEN)
  *  M. Duplicate generation does not create duplicate certificates (idempotency)
  *  N. Certificate number is unique and structured
  *  O. Student can retrieve only their own certificates
@@ -125,10 +125,10 @@ async function runCertificateTests() {
     },
     {
       id: '55555555-5555-5555-5555-555555555555',
-      name: 'Attendance Coordinator',
+      name: 'Sam Coordinator',
       email: 'coordinator@college.edu',
       passwordHash: testPasswordHash,
-      role: 'ATTENDANCE_COORDINATOR',
+      role: 'STUDENT',
       isActive: true
     }
   ];
@@ -655,7 +655,7 @@ async function runCertificateTests() {
     }
 
     // -------------------------------------------------------------------------
-    // Scenario L: Attendance Coordinator cannot generate certificates (403 FORBIDDEN)
+    // Scenario L: Event Coordinator cannot generate certificates (403 FORBIDDEN)
     // -------------------------------------------------------------------------
     try {
       const res = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/certificates/generate`, {
@@ -668,9 +668,9 @@ async function runCertificateTests() {
       const body = await res.json();
       assert.strictEqual(res.status, 403);
       assert.strictEqual(body.error.code, 'FORBIDDEN');
-      recordPass('Scenario L: Attendance Coordinator cannot generate certificates');
+      recordPass('Scenario L: Event Coordinator cannot generate certificates');
     } catch (err) {
-      recordFail('Scenario L: Attendance Coordinator cannot generate certificates', err);
+      recordFail('Scenario L: Event Coordinator cannot generate certificates', err);
     }
 
     // -------------------------------------------------------------------------

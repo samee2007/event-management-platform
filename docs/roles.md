@@ -101,37 +101,41 @@ The platform recognizes three primary user roles:
 
 ---
 
-### 4. `ATTENDANCE_COORDINATOR` *(Project Implementation Decision)*
-> **Note:** `ATTENDANCE_COORDINATOR` is an implementation decision for this project based on the team's finalized design to resolve attendance operational workflow at venue entry points. It was not an original role explicitly defined in the initial source document.
+### 4. `EVENT_COORDINATOR` *(Contextual Assignment Model — Checkpoint A)*
+> **Architecture Decision (ADR-013):** The platform operates with three canonical user roles: `ADMIN`, `COMMUNITY_HEAD`, and `STUDENT`. There is no permanent college-wide Attendance Coordinator role. Instead, an **Event Coordinator** is an active `STUDENT` who receives a scoped assignment (`EventCoordinatorAssignment`) for one or more specific events.
 
-- **Role Purpose:** Designated student volunteer, coordinator, or faculty aide authorized to conduct event check-ins at entry points without possessing broader administrative or community-management capabilities.
-- **Expected Activities:**
-  - Mark attendance for registered attendees at assigned events (`attendance.markedBy`).
-  - View attendee roster for check-in verification during the event window.
+- **Identity & Entry Point:** A normal `STUDENT` account logging in through the Student portal.
+- **Authority Scope:**
+  - Strictly event-scoped: an assignment to Event A grants attendance verification authority **only** for Event A.
+  - Zero access to other events, even if those events belong to the same community.
+  - Can view the attendee roster and check-in attendees for their assigned event(s).
+  - Can query their assigned events via `GET /api/v1/events/my-coordinated-events`.
 - **Restrictions:**
   - Cannot create, edit, approve, or cancel events.
-  - Cannot issue or revoke certificates.
-  - Cannot manage communities, user roles, or platform settings.
-  - No deletion permissions.
+  - Cannot issue certificates (restricted to `COMMUNITY_HEAD` and `ADMIN`).
+  - Cannot access aggregate feedback summaries or management analytics.
+  - Cannot manage communities or appoint other coordinators.
+  - Loses event access immediately upon assignment deactivation (`isActive = false`).
 
 ---
 
-## 📊 Permission Matrix (Planned)
+## 📊 Permission Matrix
 
-| Capability / Action | `STUDENT` | `COMMUNITY_HEAD` | `ATTENDANCE_COORDINATOR` | `ADMIN` |
+| Capability / Action | `STUDENT` | `COMMUNITY_HEAD` | `EVENT COORDINATOR` *(Contextual)* | `ADMIN` |
 | :--- | :---: | :---: | :---: | :---: |
-| Separate role login entry point | ✅ *(Student)* | ✅ *(Community)* | ✅ *(Coordinator)* | ✅ *(Admin)* |
+| Role login entry point | ✅ *(Student)* | ✅ *(Community)* | ✅ *(via Student Login)* | ✅ *(Admin)* |
 | Browse & search published events | ✅ | ✅ | ✅ | ✅ |
 | Register / cancel own event registration | ✅ | ✅ | ✅ | ✅ |
-| Follow community via "Notify Me" | ✅ | ❌ | ❌ | ❌ |
-| View own certificates & attendance ("My Events") | ✅ | ✅ | ✅ | ✅ |
-| Submit multi-attribute event feedback | ✅ | ✅ | ✅ | ✅ |
+| Follow community via "Notify Me" | ✅ | ❌ | ✅ *(as Student)* | ❌ |
+| View own certificates & attendance ("My Events") | ✅ | ✅ | ✅ *(as Student)* | ✅ |
+| Submit multi-attribute event feedback | ✅ | ✅ | ✅ *(as eligible Student)* | ✅ |
 | Create event drafts | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
 | Edit community event details | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
 | Cancel / withdraw community event (workflow) | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
 | Permanently delete event or critical record | ❌ | ❌ | ❌ | ✅ *(sole authority)* |
-| View event attendee roster | ❌ | ✅ *(scoped)* | ✅ *(assigned event)* | ✅ *(global)* |
-| Mark participant attendance (Manual Core MVP) | ❌ | ❌ | ✅ *(assigned event)* | ✅ *(global)* |
+| Manage Event Coordinators (Assign/Revoke) | ❌ | ✅ *(own community)* | ❌ | ✅ *(global)* |
+| View event attendee roster | ❌ | ✅ *(scoped)* | ✅ *(assigned event only)* | ✅ *(global)* |
+| Mark participant attendance (Manual Core MVP) | ❌ | ✅ *(scoped)* | ✅ *(assigned event only)* | ✅ *(global)* |
 | Trigger certificate distribution | ❌ | ✅ *(scoped)* | ❌ | ✅ *(global)* |
 | Approve / reject / publish pending events | ❌ | ❌ | ❌ | ✅ |
 | Create / deactivate communities | ❌ | ❌ | ❌ | ✅ |

@@ -116,6 +116,10 @@
 | `PATCH` | `/api/v1/events/:id/cancel` | `COMMUNITY_HEAD`, `ADMIN` | Cancel or withdraw an event (notifies registrants; available to Heads & Admin). |
 | `DELETE` | `/api/v1/events/:id` | `ADMIN` | **Admin only:** Permanently delete an event (unrestricted delete authority is restricted exclusively to Admin). |
 | `GET` | `/api/v1/events/:id/export.ics` | Public | Download `.ics` iCalendar file for the event ("Add to Calendar"). |
+| `POST` | `/api/v1/events/:eventId/coordinators` | `COMMUNITY_HEAD`, `ADMIN` | Assign an active `STUDENT` user as coordinator for this event. Scoped to assigned community for Heads. |
+| `GET` | `/api/v1/events/:eventId/coordinators` | `COMMUNITY_HEAD`, `ADMIN` | Retrieve list of coordinators assigned to this event. Scoped to assigned community for Heads. |
+| `DELETE` | `/api/v1/events/:eventId/coordinators/:userId` | `COMMUNITY_HEAD`, `ADMIN` | Soft-deactivate coordinator assignment (`isActive = false`). Scoped to assigned community for Heads. |
+| `GET` | `/api/v1/events/my-coordinated-events` | `STUDENT` | Retrieve events where authenticated student holds an active coordinator assignment. |
 
 ---
 
@@ -127,18 +131,19 @@
 | `POST` | `/api/v1/events/:eventId/register` | `STUDENT` | Register for an event. **Validates:** (1) seat capacity with row-lock, (2) duplicate registration, and (3) time conflict against active registered events (`EVENT_TIME_CONFLICT`). |
 | `POST` | `/api/v1/events/:eventId/cancel` | `STUDENT` | Cancel an active registration to release a seat. |
 | `GET` | `/api/v1/registrations/my-registrations` | `STUDENT` | Get list of events current student has registered for ("My Events"). |
-| `GET` | `/api/v1/events/:eventId/roster` | `ATTENDANCE_COORDINATOR`, `COMMUNITY_HEAD`, `ADMIN` | View list of all registered students for an event (scoped to community for Heads). |
+| `GET` | `/api/v1/events/:eventId/roster` | `ADMIN`, `COMMUNITY_HEAD` *(scoped)*, `STUDENT` *(active coordinator for this event)* | View list of registered attendees for an event (enforces event-level coordinator access). |
 
 ---
 
 ### 6. Attendance (`/api/v1/attendance`)
 *Scope: Check-in verification and attendance tracking.*
 *Staging: Manual roster check-in is the Core / MVP requirement. QR code scanning is an optional Advanced feature.*
+*Authorization: Enforces server-side `assertEventAttendanceAccess` — Admin (global), Community Head (own community), or active Event Coordinator (assigned to that specific event).*
 
 | Method | Endpoint | Access Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/events/:eventId/attendance/verify` | `ATTENDANCE_COORDINATOR`, `COMMUNITY_HEAD`, `ADMIN` | Mark a student present (manual roster check-in by student ID). Idempotent. |
-| `GET` | `/api/v1/events/:eventId/attendance` | `ATTENDANCE_COORDINATOR`, `COMMUNITY_HEAD`, `ADMIN` | Retrieve attendance log/roster for an event. |
+| `POST` | `/api/v1/events/:eventId/attendance/verify` | `ADMIN`, `COMMUNITY_HEAD` *(scoped)*, `STUDENT` *(active coordinator for this event)* | Mark a student present (manual roster check-in by student ID). Idempotent. |
+| `GET` | `/api/v1/events/:eventId/attendance` | `ADMIN`, `COMMUNITY_HEAD` *(scoped)*, `STUDENT` *(active coordinator for this event)* | Retrieve attendance log/roster for an event. |
 | `GET` | `/api/v1/events/:eventId/attendance/my-status` | `STUDENT` | Check personal attendance verification status for an event. |
 
 ---

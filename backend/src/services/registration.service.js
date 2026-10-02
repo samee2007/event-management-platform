@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const communityService = require('./community.service');
+const attendanceService = require('./attendance.service');
 
 // Process-level event mutex to serialize concurrent registration attempts
 // on the same event within the application instance, complementing database row-level locking.
@@ -347,10 +348,17 @@ class RegistrationService {
    * @returns {Promise<object>} Event metadata and attendee roster list
    */
   async getEventRoster(user, eventId) {
-    if (!user || (user.role !== 'COMMUNITY_HEAD' && user.role !== 'ADMIN' && user.role !== 'ATTENDANCE_COORDINATOR')) {
-      const error = new Error('Access denied: Only Community Heads, Admins, and Attendance Coordinators can view attendee rosters');
-      error.code = 'FORBIDDEN';
-      error.status = 403;
+    if (!user) {
+      const error = new Error('Authentication is required');
+      error.code = 'UNAUTHENTICATED';
+      error.status = 401;
+      throw error;
+    }
+
+    if (!eventId || typeof eventId !== 'string') {
+      const error = new Error('Valid event ID is required');
+      error.code = 'VALIDATION_ERROR';
+      error.status = 400;
       throw error;
     }
 
@@ -368,16 +376,8 @@ class RegistrationService {
       throw error;
     }
 
-    // RBAC Scoping: Community Head can only view rosters for their assigned community
-    if (user.role === 'COMMUNITY_HEAD') {
-      const assignedCommunity = await communityService.getCommunityForHead(user.id);
-      if (!assignedCommunity || assignedCommunity.id !== event.communityId) {
-        const error = new Error('Access denied: You cannot access rosters for events belonging to another community');
-        error.code = 'FORBIDDEN';
-        error.status = 403;
-        throw error;
-      }
-    }
+    // RBAC & Scoping: Admin (global), Community Head (own community), or active Event Coordinator
+    await attendanceService.assertEventAttendanceAccess(user, event);
 
     const registrations = await prisma.eventRegistration.findMany({
       where: { eventId },

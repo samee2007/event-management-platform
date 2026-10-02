@@ -1,6 +1,7 @@
 const express = require('express');
 const eventController = require('../controllers/event.controller');
 const registrationController = require('../controllers/registration.controller');
+const coordinatorController = require('../controllers/coordinator.controller');
 const attendanceRoutes = require('./attendance.routes');
 const certificateController = require('../controllers/certificate.controller');
 const feedbackController = require('../controllers/feedback.controller');
@@ -12,6 +13,14 @@ const router = express.Router();
 // -----------------------------------------------------------------------------
 // Explicit Workflow & Specific Sub-Paths First (to prevent route parameter shadowing)
 // -----------------------------------------------------------------------------
+
+// GET /api/v1/events/my-coordinated-events - Events assigned to authenticated student coordinator
+router.get(
+  '/my-coordinated-events',
+  authenticate,
+  requireRole('STUDENT'),
+  (req, res, next) => coordinatorController.getMyCoordinatedEvents(req, res, next)
+);
 
 // GET /api/v1/events/published - Student & Public Discovery
 router.get(
@@ -128,12 +137,40 @@ router.post(
   (req, res, next) => registrationController.cancel(req, res, next)
 );
 
-// GET /api/v1/events/:eventId/roster - Attendee roster (Community Head own community, Coordinator & Admin all)
+// GET /api/v1/events/:eventId/roster - Attendee roster (Community Head own community, Event Coordinator assigned event, Admin all)
 router.get(
   '/:eventId/roster',
   authenticate,
-  requireRole('COMMUNITY_HEAD', 'ADMIN', 'ATTENDANCE_COORDINATOR'),
+  requireRole('COMMUNITY_HEAD', 'ADMIN', 'STUDENT'),
   (req, res, next) => registrationController.getEventRoster(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// Event Coordinator Management Routes
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events/:eventId/coordinators - Assign student coordinator (COMMUNITY_HEAD or ADMIN)
+router.post(
+  '/:eventId/coordinators',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => coordinatorController.assignCoordinator(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/coordinators - List event coordinators (COMMUNITY_HEAD or ADMIN)
+router.get(
+  '/:eventId/coordinators',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => coordinatorController.getEventCoordinators(req, res, next)
+);
+
+// DELETE /api/v1/events/:eventId/coordinators/:userId - Revoke coordinator assignment (COMMUNITY_HEAD or ADMIN)
+router.delete(
+  '/:eventId/coordinators/:userId',
+  authenticate,
+  requireRole('COMMUNITY_HEAD', 'ADMIN'),
+  (req, res, next) => coordinatorController.revokeCoordinator(req, res, next)
 );
 
 // -----------------------------------------------------------------------------

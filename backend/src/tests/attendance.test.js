@@ -105,10 +105,26 @@ async function runAttendanceTests() {
     },
     {
       id: '55555555-5555-5555-5555-555555555555',
-      name: 'Attendance Coordinator Sam',
+      name: 'Sam Coordinator',
       email: 'coordinator@college.edu',
       passwordHash: testPasswordHash,
-      role: 'ATTENDANCE_COORDINATOR',
+      role: 'STUDENT',
+      isActive: true
+    },
+    {
+      id: '66666666-6666-6666-6666-666666666666',
+      name: 'Coordinator Dave',
+      email: 'dave@college.edu',
+      passwordHash: testPasswordHash,
+      role: 'STUDENT',
+      isActive: true
+    },
+    {
+      id: '77777777-7777-7777-7777-777777777777',
+      name: 'Inactive Coordinator Frank',
+      email: 'frank@college.edu',
+      passwordHash: testPasswordHash,
+      role: 'STUDENT',
       isActive: true
     }
   ];
@@ -205,6 +221,41 @@ async function runAttendanceTests() {
       registrationDeadline: new Date('2028-11-09T23:59:59Z'),
       status: 'CANCELLED',
       isCertificateEnabled: true
+    },
+    {
+      id: 'eeee5555-5555-5555-5555-555555555555',
+      communityId: 'aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      createdBy: '22222222-2222-2222-2222-222222222222',
+      title: 'Coding Workshop 2',
+      description: 'Second technical workshop in coding society',
+      category: 'Technical',
+      venue: 'Lab 3',
+      startTime: new Date('2028-10-25T10:00:00Z'),
+      endTime: new Date('2028-10-25T13:00:00Z'),
+      capacity: 50,
+      registrationDeadline: new Date('2028-10-24T23:59:59Z'),
+      status: 'PUBLISHED',
+      isCertificateEnabled: true
+    }
+  ];
+
+  // In-memory coordinator assignments
+  const mockEventCoordinators = [
+    {
+      id: 'coord-sam-hackathon',
+      eventId: 'eeee1111-1111-1111-1111-111111111111',
+      userId: '55555555-5555-5555-5555-555555555555', // Sam Coordinator
+      assignedBy: '22222222-2222-2222-2222-222222222222',
+      assignedAt: new Date('2028-10-01T09:00:00Z'),
+      isActive: true
+    },
+    {
+      id: 'coord-frank-inactive',
+      eventId: 'eeee1111-1111-1111-1111-111111111111',
+      userId: '77777777-7777-7777-7777-777777777777', // Frank (Inactive)
+      assignedBy: '22222222-2222-2222-2222-222222222222',
+      assignedAt: new Date('2028-10-01T09:00:00Z'),
+      isActive: false
     }
   ];
 
@@ -250,6 +301,21 @@ async function runAttendanceTests() {
   // ---------------------------------------------------------------------------
   // 2. MOCK PRISMA INTERCEPTORS
   // ---------------------------------------------------------------------------
+  const originalUserFindUnique = prisma.user.findUnique;
+  const originalCommunityFindUnique = prisma.community.findUnique;
+  const originalCommunityHeadFindUnique = prisma.communityHead.findUnique;
+  const originalEventFindUnique = prisma.event.findUnique;
+  const originalRegistrationFindUnique = prisma.eventRegistration.findUnique;
+  const originalRegistrationFindMany = prisma.eventRegistration.findMany;
+  const originalAttendanceFindUnique = prisma.attendance.findUnique;
+  const originalAttendanceFindMany = prisma.attendance.findMany;
+  const originalAttendanceCreate = prisma.attendance.create;
+  const originalAttendanceUpdate = prisma.attendance.update;
+  const originalCoordinatorFindUnique = prisma.eventCoordinatorAssignment.findUnique;
+  const originalCoordinatorFindMany = prisma.eventCoordinatorAssignment.findMany;
+  const originalCoordinatorCreate = prisma.eventCoordinatorAssignment.create;
+  const originalCoordinatorUpdate = prisma.eventCoordinatorAssignment.update;
+
   prisma.user.findUnique = async ({ where }) => {
     if (where.id) return mockUsers.find((u) => u.id === where.id) || null;
     if (where.email) return mockUsers.find((u) => u.email.toLowerCase() === where.email.toLowerCase()) || null;
@@ -372,6 +438,68 @@ async function runAttendanceTests() {
     return { ...updated, student, marker };
   };
 
+  // EventCoordinatorAssignment prisma operations
+  prisma.eventCoordinatorAssignment.findUnique = async ({ where }) => {
+    if (where.id) {
+      const a = mockEventCoordinators.find((x) => x.id === where.id);
+      if (!a) return null;
+      const user = mockUsers.find((u) => u.id === a.userId);
+      const assigner = mockUsers.find((u) => u.id === a.assignedBy);
+      return { ...a, user, assigner };
+    }
+    if (where.eventId_userId) {
+      const a = mockEventCoordinators.find(
+        (x) => x.eventId === where.eventId_userId.eventId && x.userId === where.eventId_userId.userId
+      );
+      if (!a) return null;
+      const user = mockUsers.find((u) => u.id === a.userId);
+      const assigner = mockUsers.find((u) => u.id === a.assignedBy);
+      return { ...a, user, assigner };
+    }
+    return null;
+  };
+
+  prisma.eventCoordinatorAssignment.findMany = async ({ where }) => {
+    return mockEventCoordinators
+      .filter((x) => {
+        if (where.eventId && x.eventId !== where.eventId) return false;
+        if (where.userId && x.userId !== where.userId) return false;
+        if (where.isActive !== undefined && x.isActive !== where.isActive) return false;
+        return true;
+      })
+      .map((a) => {
+        const user = mockUsers.find((u) => u.id === a.userId);
+        const assigner = mockUsers.find((u) => u.id === a.assignedBy);
+        const event = mockEvents.find((e) => e.id === a.eventId);
+        const community = event ? mockCommunities.find((c) => c.id === event.communityId) : null;
+        return { ...a, user, assigner, event: event ? { ...event, community } : null };
+      });
+  };
+
+  prisma.eventCoordinatorAssignment.create = async ({ data }) => {
+    const newRecord = {
+      id: `coord-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      ...data,
+      assignedAt: data.assignedAt || new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    mockEventCoordinators.push(newRecord);
+    const user = mockUsers.find((u) => u.id === newRecord.userId);
+    const assigner = mockUsers.find((u) => u.id === newRecord.assignedBy);
+    return { ...newRecord, user, assigner };
+  };
+
+  prisma.eventCoordinatorAssignment.update = async ({ where, data }) => {
+    const idx = mockEventCoordinators.findIndex((x) => x.id === where.id);
+    if (idx === -1) throw new Error('Coordinator assignment not found');
+    mockEventCoordinators[idx] = { ...mockEventCoordinators[idx], ...data, updatedAt: new Date() };
+    const updated = mockEventCoordinators[idx];
+    const user = mockUsers.find((u) => u.id === updated.userId);
+    const assigner = mockUsers.find((u) => u.id === updated.assignedBy);
+    return { ...updated, user, assigner };
+  };
+
   // ---------------------------------------------------------------------------
   // 3. START HTTP TEST SERVER
   // ---------------------------------------------------------------------------
@@ -384,18 +512,24 @@ async function runAttendanceTests() {
   const adminToken = signAccessToken({ userId: '11111111-1111-1111-1111-111111111111', role: 'ADMIN' });
   const codingHeadToken = signAccessToken({ userId: '22222222-2222-2222-2222-222222222222', role: 'COMMUNITY_HEAD' });
   const culturalHeadToken = signAccessToken({ userId: '33333333-3333-3333-3333-333333333333', role: 'COMMUNITY_HEAD' });
-  const coordinatorToken = signAccessToken({ userId: '55555555-5555-5555-5555-555555555555', role: 'ATTENDANCE_COORDINATOR' });
+  const coordinatorToken = signAccessToken({ userId: '55555555-5555-5555-5555-555555555555', role: 'STUDENT' });
+  const daveToken = signAccessToken({ userId: '66666666-6666-6666-6666-666666666666', role: 'STUDENT' });
+  const inactiveCoordToken = signAccessToken({ userId: '77777777-7777-7777-7777-777777777777', role: 'STUDENT' });
   const aliceToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444441', role: 'STUDENT' });
   const bobToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444442', role: 'STUDENT' });
 
-  const hackathonEventId = 'eeee1111-1111-1111-1111-111111111111'; // Coding Society Event
+  const hackathonEventId = 'eeee1111-1111-1111-1111-111111111111'; // Coding Society Event 1
   const danceEventId = 'eeee2222-2222-2222-2222-222222222222'; // Cultural Society Event
   const draftEventId = 'eeee3333-3333-3333-3333-333333333333';
   const cancelledEventId = 'eeee4444-4444-4444-4444-444444444444';
+  const codingWorkshopEventId = 'eeee5555-5555-5555-5555-555555555555'; // Coding Society Event 2
 
   const aliceId = '44444444-4444-4444-4444-444444444441';
   const bobId = '44444444-4444-4444-4444-444444444442';
   const charlieId = '44444444-4444-4444-4444-444444444443';
+  const samId = '55555555-5555-5555-5555-555555555555';
+  const daveId = '66666666-6666-6666-6666-666666666666';
+  const frankId = '77777777-7777-7777-7777-777777777777';
   const unregisteredStudentId = '44444444-4444-4444-4444-444444444449'; // Exists in mockUsers or not registered
 
   try {
@@ -752,7 +886,441 @@ async function runAttendanceTests() {
       recordFail('Scenario Q: Attendance marking rejected for draft and cancelled events', err);
     }
 
+    // -------------------------------------------------------------------------
+    // Scenario R1: Coordinator assigned to Event A cannot access Event B attendance (cross-community)
+    // -------------------------------------------------------------------------
+    try {
+      // Sam is coordinator for Hackathon (Coding Society)
+      // Sam attempts to view attendance for Dance (Cultural Society)
+      const resGet = await fetch(`${baseUrl}/api/v1/events/${danceEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${coordinatorToken}` }
+      });
+      const bodyGet = await resGet.json();
+      assert.strictEqual(resGet.status, 403);
+      assert.strictEqual(bodyGet.error.code, 'FORBIDDEN');
+
+      // Sam attempts to verify attendance for Dance (Cultural Society)
+      const resVerify = await fetch(`${baseUrl}/api/v1/events/${danceEventId}/attendance/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${coordinatorToken}`
+        },
+        body: JSON.stringify({ studentId: aliceId })
+      });
+      const bodyVerify = await resVerify.json();
+      assert.strictEqual(resVerify.status, 403);
+      assert.strictEqual(bodyVerify.error.code, 'FORBIDDEN');
+
+      recordPass('Scenario R1: Coordinator assigned to Event A cannot access Event B attendance (cross-community)');
+    } catch (err) {
+      recordFail('Scenario R1: Coordinator assigned to Event A cannot access Event B attendance (cross-community)', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R2: Coordinator assigned to Event A cannot access Event B attendance (same community)
+    // -------------------------------------------------------------------------
+    try {
+      // Sam is coordinator for Hackathon (Coding Society)
+      // Sam attempts to view attendance for Coding Workshop 2 (also Coding Society, but not assigned to Sam)
+      const resGet = await fetch(`${baseUrl}/api/v1/events/${codingWorkshopEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${coordinatorToken}` }
+      });
+      const bodyGet = await resGet.json();
+      assert.strictEqual(resGet.status, 403);
+      assert.strictEqual(bodyGet.error.code, 'FORBIDDEN');
+
+      // Sam attempts to verify attendance for Coding Workshop 2
+      const resVerify = await fetch(`${baseUrl}/api/v1/events/${codingWorkshopEventId}/attendance/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${coordinatorToken}`
+        },
+        body: JSON.stringify({ studentId: aliceId })
+      });
+      const bodyVerify = await resVerify.json();
+      assert.strictEqual(resVerify.status, 403);
+      assert.strictEqual(bodyVerify.error.code, 'FORBIDDEN');
+
+      recordPass('Scenario R2: Coordinator assigned to Event A cannot access Event B attendance (same community)');
+    } catch (err) {
+      recordFail('Scenario R2: Coordinator assigned to Event A cannot access Event B attendance (same community)', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R3: Inactive coordinator assignment receives 403
+    // -------------------------------------------------------------------------
+    try {
+      // Frank has an inactive assignment (isActive: false) for Hackathon
+      const resGet = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${inactiveCoordToken}` }
+      });
+      const bodyGet = await resGet.json();
+      assert.strictEqual(resGet.status, 403);
+      assert.strictEqual(bodyGet.error.code, 'FORBIDDEN');
+
+      const resVerify = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${inactiveCoordToken}`
+        },
+        body: JSON.stringify({ studentId: aliceId })
+      });
+      const bodyVerify = await resVerify.json();
+      assert.strictEqual(resVerify.status, 403);
+      assert.strictEqual(bodyVerify.error.code, 'FORBIDDEN');
+
+      recordPass('Scenario R3: Inactive coordinator assignment receives 403');
+    } catch (err) {
+      recordFail('Scenario R3: Inactive coordinator assignment receives 403', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R4: Multiple coordinators can be assigned to one event
+    // -------------------------------------------------------------------------
+    try {
+      // Coding Head assigns Dave (STUDENT) to Hackathon (where Sam is already coordinator)
+      const resAssign = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${codingHeadToken}`
+        },
+        body: JSON.stringify({ userId: daveId })
+      });
+      const bodyAssign = await resAssign.json();
+      assert.strictEqual(resAssign.status, 201);
+      assert.strictEqual(bodyAssign.success, true);
+      assert.strictEqual(bodyAssign.data.userId, daveId);
+      assert.strictEqual(bodyAssign.data.eventId, hackathonEventId);
+      assert.strictEqual(bodyAssign.data.isActive, true);
+
+      // Verify list of coordinators for Hackathon contains both Sam and Dave
+      const resList = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${codingHeadToken}` }
+      });
+      const bodyList = await resList.json();
+      assert.strictEqual(resList.status, 200);
+      assert.strictEqual(bodyList.success, true);
+      const coordList = bodyList.data.coordinators || bodyList.data;
+      const activeCoords = coordList.map((c) => c.userId);
+      assert(activeCoords.includes(samId), 'Sam should be in coordinators');
+      assert(activeCoords.includes(daveId), 'Dave should be in coordinators');
+
+      recordPass('Scenario R4: Multiple coordinators can be assigned to one event');
+    } catch (err) {
+      recordFail('Scenario R4: Multiple coordinators can be assigned to one event', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R5: Both assigned coordinators can perform attendance operations
+    // -------------------------------------------------------------------------
+    try {
+      // Dave (newly assigned coordinator) accesses attendance for Hackathon
+      const resView = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${daveToken}` }
+      });
+      const bodyView = await resView.json();
+      assert.strictEqual(resView.status, 200);
+      assert.strictEqual(bodyView.success, true);
+      assert(Array.isArray(bodyView.data.attendances));
+
+      // Dave calls verify on Bob -> returns 200 (isAlreadyMarked: true since Bob was marked in Scenario B)
+      const resVerify = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${daveToken}`
+        },
+        body: JSON.stringify({ studentId: bobId })
+      });
+      const bodyVerify = await resVerify.json();
+      assert.strictEqual(resVerify.status, 200);
+      assert.strictEqual(bodyVerify.success, true);
+
+      recordPass('Scenario R5: Both assigned coordinators can perform attendance operations');
+    } catch (err) {
+      recordFail('Scenario R5: Both assigned coordinators can perform attendance operations', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R6: One student can coordinate multiple events
+    // -------------------------------------------------------------------------
+    try {
+      // Admin assigns Dave to Dance Event as well
+      const resAssign = await fetch(`${baseUrl}/api/v1/events/${danceEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({ userId: daveId })
+      });
+      const bodyAssign = await resAssign.json();
+      assert.strictEqual(resAssign.status, 201);
+      assert.strictEqual(bodyAssign.success, true);
+
+      // Dave can now access attendance for Dance Event
+      const resDance = await fetch(`${baseUrl}/api/v1/events/${danceEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${daveToken}` }
+      });
+      assert.strictEqual(resDance.status, 200);
+
+      // Dave can still access attendance for Hackathon Event
+      const resHackathon = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${daveToken}` }
+      });
+      assert.strictEqual(resHackathon.status, 200);
+
+      recordPass('Scenario R6: One student can coordinate multiple events');
+    } catch (err) {
+      recordFail('Scenario R6: One student can coordinate multiple events', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R7: Prevent duplicate active assignment rows for the same event
+    // -------------------------------------------------------------------------
+    try {
+      const countBefore = mockEventCoordinators.length;
+      // Coding Head assigns Dave to Hackathon again
+      const resDup = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${codingHeadToken}`
+        },
+        body: JSON.stringify({ userId: daveId })
+      });
+      const bodyDup = await resDup.json();
+      assert.strictEqual(resDup.status, 200);
+      assert.strictEqual(bodyDup.success, true);
+      assert.strictEqual(mockEventCoordinators.length, countBefore, 'Should not add a duplicate row');
+
+      recordPass('Scenario R7: Prevent duplicate active assignment rows for the same event');
+    } catch (err) {
+      recordFail('Scenario R7: Prevent duplicate active assignment rows for the same event', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R8: Revoked coordinator loses access immediately (soft deactivation)
+    // -------------------------------------------------------------------------
+    try {
+      // Coding Head revokes Dave from Hackathon
+      const resRevoke = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators/${daveId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${codingHeadToken}` }
+      });
+      const bodyRevoke = await resRevoke.json();
+      assert.strictEqual(resRevoke.status, 200);
+      assert.strictEqual(bodyRevoke.success, true);
+      assert.strictEqual(bodyRevoke.data.isActive, false);
+
+      // Dave immediately loses access to Hackathon attendance
+      const resAccess = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${daveToken}` }
+      });
+      assert.strictEqual(resAccess.status, 403);
+
+      recordPass('Scenario R8: Revoked coordinator loses access immediately (soft deactivation)');
+    } catch (err) {
+      recordFail('Scenario R8: Revoked coordinator loses access immediately (soft deactivation)', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R9: Re-activating a previous assignment works without creating duplicate row
+    // -------------------------------------------------------------------------
+    try {
+      const countBefore = mockEventCoordinators.length;
+      // Coding Head re-assigns Dave to Hackathon
+      const resReactivate = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${codingHeadToken}`
+        },
+        body: JSON.stringify({ userId: daveId })
+      });
+      const bodyReactivate = await resReactivate.json();
+      assert.strictEqual(resReactivate.status, 200);
+      assert.strictEqual(bodyReactivate.success, true);
+      assert.strictEqual(bodyReactivate.data.isActive, true);
+      assert.strictEqual(mockEventCoordinators.length, countBefore, 'Row count should not increase on reactivation');
+
+      // Dave has access again
+      const resAccess = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/attendance`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${daveToken}` }
+      });
+      assert.strictEqual(resAccess.status, 200);
+
+      recordPass('Scenario R9: Re-activating a previous assignment works without creating duplicate row');
+    } catch (err) {
+      recordFail('Scenario R9: Re-activating a previous assignment works without creating duplicate row', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R10: Coordinator can retrieve only their own coordinated events
+    // -------------------------------------------------------------------------
+    try {
+      // Sam calls /my-coordinated-events
+      const resMy = await fetch(`${baseUrl}/api/v1/events/my-coordinated-events`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${coordinatorToken}` }
+      });
+      const bodyMy = await resMy.json();
+      assert.strictEqual(resMy.status, 200);
+      assert.strictEqual(bodyMy.success, true);
+      assert(Array.isArray(bodyMy.data));
+      const eventIds = bodyMy.data.map((e) => e.id);
+      assert(eventIds.includes(hackathonEventId), 'Should include Hackathon');
+      assert(!eventIds.includes(danceEventId), 'Should not include Dance Event');
+      assert(!eventIds.includes(codingWorkshopEventId), 'Should not include Coding Workshop');
+
+      recordPass('Scenario R10: Coordinator can retrieve only their own coordinated events');
+    } catch (err) {
+      recordFail('Scenario R10: Coordinator can retrieve only their own coordinated events', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R11: Normal student cannot retrieve another user's coordinated events / coordinators list
+    // -------------------------------------------------------------------------
+    try {
+      // Alice has no coordinator assignments
+      const resAliceMy = await fetch(`${baseUrl}/api/v1/events/my-coordinated-events`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${aliceToken}` }
+      });
+      const bodyAliceMy = await resAliceMy.json();
+      assert.strictEqual(resAliceMy.status, 200);
+      assert.strictEqual(bodyAliceMy.data.length, 0);
+
+      // Alice tries to get coordinators list for an event -> 403 FORBIDDEN
+      const resAliceList = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${aliceToken}` }
+      });
+      const bodyAliceList = await resAliceList.json();
+      assert.strictEqual(resAliceList.status, 403);
+      assert.strictEqual(bodyAliceList.error.code, 'FORBIDDEN');
+
+      recordPass("Scenario R11: Normal student cannot retrieve another user's coordinated events / coordinators list");
+    } catch (err) {
+      recordFail("Scenario R11: Normal student cannot retrieve another user's coordinated events / coordinators list", err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R12: Registration roster endpoint enforces event-level coordinator access
+    // -------------------------------------------------------------------------
+    try {
+      // Sam can access roster for Hackathon (assigned)
+      const resSamRoster = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/roster`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${coordinatorToken}` }
+      });
+      const bodySamRoster = await resSamRoster.json();
+      assert.strictEqual(resSamRoster.status, 200);
+      assert.strictEqual(bodySamRoster.success, true);
+      const rosterList = bodySamRoster.data.registrations || bodySamRoster.data;
+      assert(Array.isArray(rosterList));
+
+      // Sam cannot access roster for Dance (unassigned, other community) -> 403
+      const resSamDance = await fetch(`${baseUrl}/api/v1/events/${danceEventId}/roster`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${coordinatorToken}` }
+      });
+      assert.strictEqual(resSamDance.status, 403);
+
+      // Sam cannot access roster for Coding Workshop 2 (unassigned, same community) -> 403
+      const resSamWorkshop = await fetch(`${baseUrl}/api/v1/events/${codingWorkshopEventId}/roster`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${coordinatorToken}` }
+      });
+      assert.strictEqual(resSamWorkshop.status, 403);
+
+      // Alice (normal student) cannot access roster for Hackathon -> 403
+      const resAliceRoster = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/roster`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${aliceToken}` }
+      });
+      assert.strictEqual(resAliceRoster.status, 403);
+
+      recordPass('Scenario R12: Registration roster endpoint enforces event-level coordinator access');
+    } catch (err) {
+      recordFail('Scenario R12: Registration roster endpoint enforces event-level coordinator access', err);
+    }
+
+    // -------------------------------------------------------------------------
+    // Scenario R13: Coordinator assignment authority boundaries
+    // -------------------------------------------------------------------------
+    try {
+      // Cultural Head attempts to assign coordinator to Coding Society event -> 403
+      const resCrossCommunity = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${culturalHeadToken}`
+        },
+        body: JSON.stringify({ userId: daveId })
+      });
+      const bodyCross = await resCrossCommunity.json();
+      assert.strictEqual(resCrossCommunity.status, 403);
+      assert.strictEqual(bodyCross.error.code, 'FORBIDDEN');
+
+      // Student attempts to assign coordinator -> 403
+      const resStudentAssign = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`
+        },
+        body: JSON.stringify({ userId: daveId })
+      });
+      assert.strictEqual(resStudentAssign.status, 403);
+
+      // Assign non-student (e.g. Admin) -> 400 INVALID_COORDINATOR_ROLE
+      const adminUserId = '11111111-1111-1111-1111-111111111111';
+      const resNonStudent = await fetch(`${baseUrl}/api/v1/events/${hackathonEventId}/coordinators`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({ userId: adminUserId })
+      });
+      const bodyNonStudent = await resNonStudent.json();
+      assert.strictEqual(resNonStudent.status, 400);
+      assert.strictEqual(bodyNonStudent.error.code, 'INVALID_COORDINATOR_ROLE');
+
+      recordPass('Scenario R13: Coordinator assignment authority boundaries');
+    } catch (err) {
+      recordFail('Scenario R13: Coordinator assignment authority boundaries', err);
+    }
+
   } finally {
+    prisma.user.findUnique = originalUserFindUnique;
+    prisma.community.findUnique = originalCommunityFindUnique;
+    prisma.communityHead.findUnique = originalCommunityHeadFindUnique;
+    prisma.event.findUnique = originalEventFindUnique;
+    prisma.eventRegistration.findUnique = originalRegistrationFindUnique;
+    prisma.eventRegistration.findMany = originalRegistrationFindMany;
+    prisma.attendance.findUnique = originalAttendanceFindUnique;
+    prisma.attendance.findMany = originalAttendanceFindMany;
+    prisma.attendance.create = originalAttendanceCreate;
+    prisma.attendance.update = originalAttendanceUpdate;
+    prisma.eventCoordinatorAssignment.findUnique = originalCoordinatorFindUnique;
+    prisma.eventCoordinatorAssignment.findMany = originalCoordinatorFindMany;
+    prisma.eventCoordinatorAssignment.create = originalCoordinatorCreate;
+    prisma.eventCoordinatorAssignment.update = originalCoordinatorUpdate;
     await new Promise((resolve) => server.close(resolve));
   }
 

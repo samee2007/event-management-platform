@@ -22,7 +22,7 @@ const { validateLoginInput } = require('../utils/validation');
  *  8. STUDENT attempting ADMIN endpoint (403 Forbidden)
  *  9. ADMIN accessing ADMIN endpoint (200 OK)
  * 10. COMMUNITY_HEAD accessing COMMUNITY_HEAD endpoint (200 OK)
- * 11. ATTENDANCE_COORDINATOR accessing attendance-coordinator endpoint (200 OK)
+ * 11. Coordinator user logs in and accesses student endpoints as STUDENT (200 OK)
  * 12. Inactive user rejection (403 Forbidden)
  * 13. /auth/me safe profile retrieval
  * Plus:
@@ -141,10 +141,10 @@ async function runTests() {
     },
     {
       id: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
-      name: 'Attendance Coordinator User',
+      name: 'Sam Coordinator',
       email: 'coordinator@college.edu',
       passwordHash: testPasswordHash,
-      role: 'ATTENDANCE_COORDINATOR',
+      role: 'STUDENT',
       isActive: true
     },
     {
@@ -406,20 +406,20 @@ async function runTests() {
   }
 
   // ---------------------------------------------------------------------------
-  // Scenario 11: ATTENDANCE_COORDINATOR Accessing Its Endpoint
+  // Scenario 11: Coordinator User Operates as STUDENT on Core Auth
   // ---------------------------------------------------------------------------
   try {
-    const res = await fetch(`${baseUrl}/api/v1/auth/test/attendance-coordinator`, {
+    const res = await fetch(`${baseUrl}/api/v1/auth/test/student`, {
       headers: { Authorization: `Bearer ${coordinatorToken}` }
     });
     const body = await res.json();
 
-    assert.strictEqual(res.status, 200, 'ATTENDANCE_COORDINATOR accessing coordinator endpoint must return 200');
+    assert.strictEqual(res.status, 200, 'Coordinator user accessing student endpoint must return 200');
     assert.strictEqual(body.success, true);
-    assert.strictEqual(body.data.user.role, 'ATTENDANCE_COORDINATOR');
-    recordPass('Scenario 11: ATTENDANCE_COORDINATOR successfully accesses coordinator endpoint');
+    assert.strictEqual(body.data.user.role, 'STUDENT');
+    recordPass('Scenario 11: Coordinator user logs in and accesses student endpoints as STUDENT');
   } catch (err) {
-    recordFail('Scenario 11: ATTENDANCE_COORDINATOR accessing its endpoint', err);
+    recordFail('Scenario 11: Coordinator user as STUDENT access', err);
   }
 
   // ---------------------------------------------------------------------------

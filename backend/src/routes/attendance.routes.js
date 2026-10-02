@@ -13,7 +13,7 @@ const router = express.Router({ mergeParams: true });
 router.post(
   '/:eventId/attendance/verify',
   authenticate,
-  requireRole('ADMIN', 'COMMUNITY_HEAD', 'ATTENDANCE_COORDINATOR'),
+  requireRole('ADMIN', 'COMMUNITY_HEAD', 'STUDENT'),
   (req, res, next) => attendanceController.verifyAttendance(req, res, next)
 );
 
@@ -29,7 +29,7 @@ router.get(
 router.get(
   '/:eventId/attendance',
   authenticate,
-  requireRole('ADMIN', 'COMMUNITY_HEAD', 'ATTENDANCE_COORDINATOR'),
+  requireRole('ADMIN', 'COMMUNITY_HEAD', 'STUDENT'),
   (req, res, next) => attendanceController.getEventAttendance(req, res, next)
 );
 

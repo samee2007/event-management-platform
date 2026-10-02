@@ -89,24 +89,4 @@ router.get('/test/student', authenticate, requireRole('STUDENT'), (req, res) => 
   });
 });
 
-/**
- * @route   GET /api/v1/auth/test/attendance-coordinator
- * @desc    Protected test endpoint restricted strictly to ATTENDANCE_COORDINATOR role
- * @access  Private (ATTENDANCE_COORDINATOR only)
- */
-router.get('/test/attendance-coordinator', authenticate, requireRole('ATTENDANCE_COORDINATOR'), (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'Access granted: You are authorized as an ATTENDANCE_COORDINATOR',
-    data: {
-      user: {
-        id: req.user.id,
-        name: req.user.name,
-        email: req.user.email,
-        role: req.user.role
-      }
-    }
-  });
-});
-
 module.exports = router;

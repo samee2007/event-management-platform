@@ -36,7 +36,7 @@ async function main() {
     {
       email: 'coordinator@college.edu',
       name: 'Sam Coordinator',
-      role: 'ATTENDANCE_COORDINATOR',
+      role: 'STUDENT',
       isActive: true
     },
     {

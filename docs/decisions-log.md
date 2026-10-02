@@ -163,13 +163,37 @@
 
 ---
 
+### ADR-013: Event-Level Coordinator Model and Elimination of Global Attendance Coordinator
+- **Status:** Accepted & Implemented (Checkpoint A)
+- **Date:** 2026-10-03
+- **Context:** The original temporary design introduced a global `ATTENDANCE_COORDINATOR` role. In real college society operations, there is no permanent college-wide Attendance Coordinator. Rather, societies organize specific events and appoint student volunteers to coordinate check-in and attendance for that specific event. A coordinator for Coding Hackathon should not have access to a Coding Workshop or an event from another society.
+- **Decision:**
+  1. **Canonical Platform Roles:** The canonical platform user roles are strictly reduced to three: `ADMIN`, `COMMUNITY_HEAD`, and `STUDENT`. The global `ATTENDANCE_COORDINATOR` role is permanently eliminated from the PostgreSQL enum and application role model.
+  2. **Safe PostgreSQL Migration:** Converted existing `ATTENDANCE_COORDINATOR` users (including `coordinator@college.edu`) to `STUDENT` without data loss, followed by safe PostgreSQL enum recreation (`Role_new` -> column cast -> rename).
+  3. **EventCoordinatorAssignment Relation:** Introduced `EventCoordinatorAssignment` (`event_coordinators`) linking `(eventId, userId)` with `isActive`, `assignedBy`, and `assignedAt`. Composite unique constraint `@@unique([eventId, userId])` prevents duplicate assignments.
+  4. **Strict Student Eligibility:** Only active users with role `STUDENT` can be appointed as event coordinators. Admins and Community Heads cannot be appointed as coordinators.
+  5. **Hierarchical Management Authority:**
+     - `ADMIN`: Global authority to assign and revoke coordinators for any campus event.
+     - `COMMUNITY_HEAD`: Scoped authority to assign and revoke coordinators only for events belonging to their assigned community.
+     - `STUDENT`: Cannot create or revoke assignments; can only query their personal assigned events via `GET /api/v1/events/my-coordinated-events`.
+  6. **Server-Side Event-Level Attendance Authorization (`assertEventAttendanceAccess`):**
+     - `ADMIN`: Global attendance authority.
+     - `COMMUNITY_HEAD`: Scoped to events belonging to their assigned community.
+     - `STUDENT`: Permitted only if an active `EventCoordinatorAssignment` exists for `user.id + event.id`. Unassigned students receive HTTP 403 `FORBIDDEN`.
+     - Cross-event boundary: An assigned coordinator for Event A receives 403 on Event B even within the same society.
+  7. **Roster Scoping Symmetry:** `GET /api/v1/events/:eventId/roster` enforces the same event-level access rule as attendance verification.
+  8. **Zero Capability Leakage:** Event Coordinators do not gain event editing, event cancellation, certificate generation, or feedback summary capabilities.
+- **Consequence:** Perfectly mirrors real-world collegiate society workflows with mathematically guaranteed isolation between events and zero external infrastructural overhead.
+
+---
+
 ## ⏳ Architectural & Domain Choices Pending Confirmation
 
 The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation**:
 
 | Domain | Proposed Direction | Options Under Consideration | Status |
 | :--- | :--- | :--- | :--- |
-| **Attendance Authority Scope** | Operational Policy | Designate `ATTENDANCE_COORDINATOR` role for venue entry points; Admin oversees records | ✅ Resolved in Phase 1 (ADR-006) |
+| **Attendance Authority Scope** | Operational Policy | Event-level coordinator assignment (`EventCoordinatorAssignment`) for students; global ATTENDANCE_COORDINATOR removed | ✅ Resolved in Checkpoint A (ADR-013) |
 | **Database Access Layer** | PostgreSQL Driver / ORM | Prisma ORM with type-safe client and migration tooling | ✅ Resolved in Phase 1 (ADR-006) |
 | **Authentication Strategy** | JWT / Managed Auth | Custom Node/Express JWT with bcrypt + server-side RBAC | ✅ Resolved in Phase 2 (ADR-007) |
 | **Calendar Integration Approach** | Personal Calendar Export | Direct Google Calendar API (OAuth) vs. Downloadable `.ics` calendar file generation | ⏳ Pending confirmation in Phase 4 |

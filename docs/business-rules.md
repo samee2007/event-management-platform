@@ -6,13 +6,14 @@
 ---
 
 ## 📌 Rule 1: Scoped Community Authorization & Deletion Governance
-- **Statement:** Only authorized Community Heads (or system Admins) can manage events belonging to their assigned society. Unrestricted permanent deletion is strictly reserved for the Admin.
+- **Statement:** Only authorized Community Heads (or system Admins) can manage events and appoint event coordinators belonging to their assigned society. Unrestricted permanent deletion is strictly reserved for the Admin.
 - **Details:**
-  - A Community Head assigned to Society A cannot view draft events, edit details, access rosters, or trigger certificates for Society B.
+  - A Community Head assigned to Society A cannot view draft events, edit details, access rosters, appoint coordinators, or trigger certificates for Society B.
   - Revoking a Community Head's assignment immediately terminates their administrative privileges for that community.
+  - **Event Coordinator Governance:** Event coordinators are normal `STUDENT` accounts who hold an active assignment for specific events. Community Heads can only assign/revoke coordinators for events in their own society; Admins can assign/revoke coordinators globally. Only active users with role `STUDENT` can be appointed.
   - **Deletion Authority Distinction:** `ADMIN` possesses unrestricted permanent deletion authority. `COMMUNITY_HEAD` does **not** have unrestricted permanent deletion authority and cannot delete events or critical participation records. Instead, Community Heads must use the cancellation/withdrawal workflow (`PATCH /events/:id/cancel`).
 - **Enforcement:**
-  - Verified on the backend inside resource authorization middleware querying the `community_heads` table and checking user role.
+  - Verified on the backend inside resource authorization middleware querying `community_heads` and checking user role.
 
 ---
 
@@ -88,13 +89,19 @@
 
 ## 📌 Rule 8: Verified Attendance as a Prerequisite & Implementation Staging
 - **Statement:** Attendance can only be recorded for students who possess an active, confirmed registration for the event.
+- **Attendance Authority & Scoping:**
+  - `ADMIN`: Global attendance authority across all campus events.
+  - `COMMUNITY_HEAD`: Attendance authority for events belonging strictly to their assigned community.
+  - `EVENT_COORDINATOR`: Attendance authority **only** for events where they hold an active `EventCoordinatorAssignment`. An assignment for Event A confers zero access to Event B, even if Event B is in the same community.
+  - Ordinary `STUDENT` without an assignment receives HTTP 403 `FORBIDDEN` on attendance management endpoints.
 - **Implementation Staging:**
-  - **Core / MVP Requirement:** Manual attendance marking by Admin or designated event entry point (`MANUAL_CHECKIN`).
+  - **Core / MVP Requirement:** Manual attendance marking by authorized operators (`MANUAL_CHECKIN`).
   - **Advanced / Optional Enhancement:** QR-code-based self check-in (`QR_SCAN`). QR scanning is explicitly an optional future enhancement and must not block core system launch.
 - **Integrity Details:**
   - Walk-in participants must first be registered before attendance can be marked.
   - Each student can be checked in exactly once per event (`UNIQUE (event_id, user_id)` on `attendances`).
   - Recorded attendance is an immutable prerequisite for certificate eligibility.
+  - The audit field `marked_by` tracks the user ID of the Admin, Community Head, or Event Coordinator who recorded check-in.
 
 ---
 

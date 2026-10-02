@@ -276,6 +276,33 @@ The Centralized College Society Event Management Platform requires strict data i
 
 ---
 
+### 12. `event_coordinators` (`EventCoordinatorAssignment`)
+- **Purpose:** Explicit mapping of authorized student coordinators to specific events they are permitted to conduct check-in and roster verification for.
+- **Important Fields:**
+  - `id` (UUID, PK).
+  - `event_id` (UUID, NOT NULL, FK -> `events.id` ON DELETE RESTRICT).
+  - `user_id` (UUID, NOT NULL, FK -> `users.id` ON DELETE RESTRICT): Assigned student coordinator (must have role `STUDENT`).
+  - `assigned_by` (UUID, NULLABLE, FK -> `users.id` ON DELETE SET NULL): Community Head or Admin who created assignment.
+  - `assigned_at` (TIMESTAMPTZ, DEFAULT NOW()).
+  - `is_active` (BOOLEAN, DEFAULT TRUE): Soft-revocation flag preserving historical audit records.
+  - `created_at` (TIMESTAMPTZ, DEFAULT NOW()).
+  - `updated_at` (TIMESTAMPTZ, DEFAULT NOW()).
+- **Constraints & Rules:**
+  - **Unique Composite:** `UNIQUE (event_id, user_id)` mathematically prevents duplicate coordinator assignment rows for the same event.
+  - **Role Constraint:** Only active users with role `STUDENT` can be assigned. Admins and Community Heads cannot be assigned.
+  - **Scoping:** Grants attendance and roster access strictly to the assigned event; zero access to other events.
+- **Indexes:**
+  - `(event_id)`
+  - `(user_id)`
+  - `(event_id, is_active)`
+  - `(user_id, is_active)`
+- **Relationships:**
+  - Belongs to `events` (Many-to-One).
+  - Belongs to `users` (Many-to-One via `EventCoordinator`).
+  - Belongs to `users` (Many-to-One via `CoordinatorAssigner`).
+
+---
+
 ## 🔒 Critical Integrity Policies & Safeguards
 
 | Area | Policy Description | Database Mechanism |

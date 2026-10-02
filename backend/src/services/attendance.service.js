@@ -9,20 +9,81 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 class AttendanceService {
   /**
+   * Helper to verify whether the authenticated user has attendance management rights for an event.
+   * Rules:
+   * 1. ADMIN: global access across all events.
+   * 2. COMMUNITY_HEAD: access only for events belonging to their assigned community.
+   * 3. STUDENT: access only if they have an active EventCoordinatorAssignment for this exact event.
+   * 4. Others: rejected with 403 FORBIDDEN.
+   *
+   * @param {object} user - Authenticated user context
+   * @param {object} event - Event record (with id and communityId)
+   * @returns {Promise<boolean>} Resolves true if authorized, throws Error if unauthorized
+   */
+  async assertEventAttendanceAccess(user, event) {
+    if (!user || !user.isActive) {
+      const error = new Error('Authentication is required');
+      error.code = 'UNAUTHENTICATED';
+      error.status = 401;
+      throw error;
+    }
+
+    if (user.role === 'ADMIN') {
+      return true;
+    }
+
+    if (user.role === 'COMMUNITY_HEAD') {
+      const assignedCommunity = await communityService.getCommunityForHead(user.id);
+      if (!assignedCommunity || assignedCommunity.id !== event.communityId) {
+        const error = new Error('Access denied: You cannot manage attendance for an event belonging to another community');
+        error.code = 'FORBIDDEN';
+        error.status = 403;
+        throw error;
+      }
+      return true;
+    }
+
+    if (user.role === 'STUDENT') {
+      const assignment = await prisma.eventCoordinatorAssignment.findUnique({
+        where: {
+          eventId_userId: {
+            eventId: event.id,
+            userId: user.id
+          }
+        }
+      });
+
+      if (assignment && assignment.isActive) {
+        return true;
+      }
+
+      const error = new Error('Access denied: You are not an authorized coordinator for this event');
+      error.code = 'FORBIDDEN';
+      error.status = 403;
+      throw error;
+    }
+
+    const error = new Error('Access denied: Unauthorized role for attendance management');
+    error.code = 'FORBIDDEN';
+    error.status = 403;
+    throw error;
+  }
+
+  /**
    * Marks a registered student as PRESENT (or ABSENT) for an event.
    *
-   * @param {object} user - Authenticated user context (ADMIN, COMMUNITY_HEAD, or ATTENDANCE_COORDINATOR)
+   * @param {object} user - Authenticated user context (ADMIN, COMMUNITY_HEAD, or event-assigned STUDENT)
    * @param {string} eventId - UUID of the target event
    * @param {string} studentId - UUID of the student user
    * @param {object} [options={}] - Optional parameters (e.g. status: 'PRESENT' | 'ABSENT')
    * @returns {Promise<object>} Verification result with attendance record
    */
   async verifyAttendance(user, eventId, studentId, options = {}) {
-    // 1. Role-based Access Control Check
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'COMMUNITY_HEAD' && user.role !== 'ATTENDANCE_COORDINATOR')) {
-      const error = new Error('Access denied: Only Admins, Community Heads, and Attendance Coordinators can mark attendance');
-      error.code = 'FORBIDDEN';
-      error.status = 403;
+    // 1. Authentication Check
+    if (!user) {
+      const error = new Error('Authentication is required');
+      error.code = 'UNAUTHENTICATED';
+      error.status = 401;
       throw error;
     }
 
@@ -45,7 +106,7 @@ class AttendanceService {
     const cleanStudentId = studentId.trim();
     const desiredStatus = options.status === 'ABSENT' ? 'ABSENT' : 'PRESENT';
 
-    // 3. Event Existence & Lifecycle Verification
+    // 3. Event Existence Verification
     const event = await prisma.event.findUnique({
       where: { id: cleanEventId },
       include: {
@@ -62,6 +123,9 @@ class AttendanceService {
       throw error;
     }
 
+    // 4. Server-side event-level authorization (Admin, Community Head, or Event Coordinator)
+    await this.assertEventAttendanceAccess(user, event);
+
     // Event must be appropriate for attendance (PUBLISHED or COMPLETED)
     if (event.status === 'DRAFT' || event.status === 'PENDING_APPROVAL') {
       const error = new Error(`Cannot mark attendance: Event is in '${event.status}' status and has not been published`);
@@ -75,17 +139,6 @@ class AttendanceService {
       error.code = 'EVENT_CANCELLED';
       error.status = 400;
       throw error;
-    }
-
-    // 4. Resource Scoping for Community Head
-    if (user.role === 'COMMUNITY_HEAD') {
-      const assignedCommunity = await communityService.getCommunityForHead(user.id);
-      if (!assignedCommunity || assignedCommunity.id !== event.communityId) {
-        const error = new Error('Access denied: You cannot mark attendance for an event belonging to another community');
-        error.code = 'FORBIDDEN';
-        error.status = 403;
-        throw error;
-      }
     }
 
     // 5. Student User Existence Check
@@ -235,10 +288,10 @@ class AttendanceService {
    * @returns {Promise<object>} Event metadata, counts, attendance records, and enriched roster
    */
   async getEventAttendance(user, eventId) {
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'COMMUNITY_HEAD' && user.role !== 'ATTENDANCE_COORDINATOR')) {
-      const error = new Error('Access denied: Only authorized coordinators, community heads, and admins can view attendance');
-      error.code = 'FORBIDDEN';
-      error.status = 403;
+    if (!user) {
+      const error = new Error('Authentication is required');
+      error.code = 'UNAUTHENTICATED';
+      error.status = 401;
       throw error;
     }
 
@@ -267,16 +320,8 @@ class AttendanceService {
       throw error;
     }
 
-    // Scoping for Community Head
-    if (user.role === 'COMMUNITY_HEAD') {
-      const assignedCommunity = await communityService.getCommunityForHead(user.id);
-      if (!assignedCommunity || assignedCommunity.id !== event.communityId) {
-        const error = new Error('Access denied: You cannot view attendance for an event belonging to another community');
-        error.code = 'FORBIDDEN';
-        error.status = 403;
-        throw error;
-      }
-    }
+    // Server-side event-level authorization (Admin, Community Head, or Event Coordinator)
+    await this.assertEventAttendanceAccess(user, event);
 
     // Query confirmed active registrations
     const registrations = await prisma.eventRegistration.findMany({

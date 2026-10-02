@@ -28,7 +28,7 @@ const { signAccessToken } = require('../utils/jwt');
  *  Q. Community Head can view aggregate feedback for own community
  *  R. Community Head cannot view another community's feedback (403 FORBIDDEN)
  *  S. Admin can view aggregate feedback platform-wide
- *  T. Attendance Coordinator is rejected if attempting feedback-management endpoint (403 FORBIDDEN)
+ *  T. Event Coordinator cannot access feedback summary (403 FORBIDDEN)
  */
 
 async function runFeedbackTests() {
@@ -132,10 +132,10 @@ async function runFeedbackTests() {
     },
     {
       id: '55555555-5555-5555-5555-555555555555',
-      name: 'Attendance Coordinator',
+      name: 'Sam Coordinator',
       email: 'coordinator@college.edu',
       passwordHash: testPasswordHash,
-      role: 'ATTENDANCE_COORDINATOR',
+      role: 'STUDENT',
       isActive: true
     }
   ];
@@ -1044,7 +1044,7 @@ async function runFeedbackTests() {
     }
 
     // -------------------------------------------------------------------------
-    // TEST T: Attendance Coordinator is rejected if attempting feedback-management endpoint
+    // TEST T: Event Coordinator cannot access feedback summary (403 FORBIDDEN)
     // -------------------------------------------------------------------------
     try {
       const resSummary = await makeRequest({
@@ -1062,11 +1062,12 @@ async function runFeedbackTests() {
         body: { overallRating: 5 }
       });
 
-      assert.strictEqual(resSubmit.status, 403, `Expected 403 FORBIDDEN, got ${resSubmit.status}`);
+      assert.strictEqual(resSubmit.status, 400, `Expected 400 STUDENT_NOT_REGISTERED, got ${resSubmit.status}`);
+      assert.strictEqual(resSubmit.body.error?.code, 'STUDENT_NOT_REGISTERED');
 
-      recordPass('Scenario T: Attendance Coordinator is rejected from feedback endpoints (403 Forbidden)');
+      recordPass('Scenario T: Event Coordinator cannot access feedback summary (403 Forbidden)');
     } catch (err) {
-      recordFail('Scenario T: Attendance Coordinator access rejection', err);
+      recordFail('Scenario T: Event Coordinator access rejection', err);
     }
 
   } finally {
