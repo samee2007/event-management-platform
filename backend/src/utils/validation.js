@@ -182,8 +182,68 @@ const validateEventInput = (body) => {
   };
 };
 
+/**
+ * Validates feedback submission payload.
+ *
+ * @param {object} body - Request body
+ * @returns {object} { isValid: boolean, errors: Array }
+ */
+const validateFeedbackInput = (body = {}) => {
+  const errors = [];
+  const {
+    overallRating,
+    organizationRating,
+    venueRating,
+    contentQualityRating,
+    managementRating,
+    comments
+  } = body;
+
+  // overallRating is required, must be integer 1-5
+  if (overallRating === undefined || overallRating === null || overallRating === '') {
+    errors.push({ field: 'overallRating', message: 'overallRating is required' });
+  } else {
+    const num = Number(overallRating);
+    if (!Number.isInteger(num) || num < 1 || num > 5) {
+      errors.push({ field: 'overallRating', message: 'overallRating must be an integer between 1 and 5' });
+    }
+  }
+
+  // Optional multi-attribute rating fields (must be integer 1-5 if provided)
+  const optionalRatings = [
+    { field: 'organizationRating', val: organizationRating },
+    { field: 'venueRating', val: venueRating },
+    { field: 'contentQualityRating', val: contentQualityRating },
+    { field: 'managementRating', val: managementRating }
+  ];
+
+  for (const { field, val } of optionalRatings) {
+    if (val !== undefined && val !== null && val !== '') {
+      const num = Number(val);
+      if (!Number.isInteger(num) || num < 1 || num > 5) {
+        errors.push({ field, message: `${field} must be an integer between 1 and 5` });
+      }
+    }
+  }
+
+  // Optional comments length limit (up to 2000 chars)
+  if (comments !== undefined && comments !== null) {
+    if (typeof comments !== 'string') {
+      errors.push({ field: 'comments', message: 'comments must be a string' });
+    } else if (comments.trim().length > 2000) {
+      errors.push({ field: 'comments', message: 'comments must not exceed 2000 characters' });
+    }
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors
+  };
+};
+
 module.exports = {
   validateLoginInput,
   validateCommunityInput,
-  validateEventInput
+  validateEventInput,
+  validateFeedbackInput
 };

@@ -140,6 +140,29 @@
 
 ---
 
+### ADR-012: Multi-Attribute Post-Event Feedback and Scoped Aggregations
+- **Status:** Accepted & Implemented (Phase 4D)
+- **Date:** 2026-10-02
+- **Context:** Event evaluation requires capturing nuanced attendee sentiment across distinct dimensions (overall satisfaction, organization, venue, content quality, management) and qualitative feedback, while ensuring server-side validation, duplicate prevention, and strict role scoping.
+- **Decision:**
+  1. **Strict Attendance & Lifecycle Eligibility:** A student may submit feedback only when:
+     - The student holds an active registration (`status === 'REGISTERED'`).
+     - The student has a verified attendance record marked `PRESENT`.
+     - The event is in a concluded lifecycle state (`status === 'COMPLETED'` or `new Date() >= new Date(event.endTime)`).
+     - The student has not previously submitted feedback for that event.
+     Unregistered students, cancelled registrations, absent attendees, unverified students, draft/pending/cancelled events, and future/ongoing events are strictly rejected server-side.
+  2. **Multi-Attribute Rating Scale:** Feedback captures integer ratings from 1 to 5 for `overallRating` (required), `organizationRating`, `venueRating`, `contentQualityRating`, `managementRating`, and optional qualitative `comments` (maximum 2,000 characters). All inputs are validated server-side.
+  3. **Duplicate Submission Prevention:** Enforces database uniqueness on `@@unique([eventId, userId])`. Concurrent or repeat submissions return a 409 `DUPLICATE_FEEDBACK` conflict response without corrupting data.
+  4. **Strict RBAC & Privacy Scoping:**
+     - **Student:** Can submit feedback for eligible events and view only their own feedback via `/feedback/my-feedback` and `/events/:id/feedback/my`. Students cannot access other students' feedback or event summary aggregates.
+     - **Community Head:** Can view aggregate statistics (`responseCount`, average dimension scores, qualitative attendee comments) only for events belonging to their assigned community.
+     - **Admin:** Platform-wide access to event feedback aggregate summaries.
+     - **Attendance Coordinator:** Denied access to feedback submission and management endpoints.
+  5. **Zero Database Migrations:** Reuses the existing Prisma `Feedback` model and schema definitions from the initial database migration (`20260927000000_init`).
+- **Consequence:** Provides transparent, actionable post-event feedback metrics for society organizers and administrators while safeguarding student evaluation integrity and privacy.
+
+---
+
 ## ⏳ Architectural & Domain Choices Pending Confirmation
 
 The following technical and operational selections are documented as proposed directions from the source materials, but their exact library/provider or policy selection remains **Pending Confirmation**:

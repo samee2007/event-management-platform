@@ -145,11 +145,15 @@
 
 ### 7. Feedback (`/api/v1/feedback`)
 *Scope: Post-event reviews and ratings by verified attendees across multiple dimensions.*
+*Eligibility Rules: Authenticated STUDENT with active registration (`REGISTERED`), verified attendance (`PRESENT`), concluded event lifecycle (`COMPLETED` or past `endTime`), and non-duplicate submission (`UNIQUE(eventId, userId)`).*
 
 | Method | Endpoint | Access Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/events/:eventId/feedback` | `STUDENT` | Submit multi-attribute feedback (overall, organization, venue, content quality, management, comments). |
-| `GET` | `/api/v1/events/:eventId/feedback` | `COMMUNITY_HEAD`, `ADMIN` | View aggregated feedback metrics and comments for an event. |
+| `POST` | `/api/v1/events/:eventId/feedback` | `STUDENT` | Submit multi-attribute feedback: `overallRating` (required 1-5), `organizationRating` (1-5), `venueRating` (1-5), `contentQualityRating` (1-5), `managementRating` (1-5), and optional `comments` (<=2000 chars). |
+| `GET` | `/api/v1/feedback/my-feedback` | `STUDENT` | Retrieve personal event feedback history for authenticated student. |
+| `GET` | `/api/v1/events/:eventId/feedback/my` | `STUDENT` | Retrieve authenticated student's personal feedback evaluation for a specific event. |
+| `GET` | `/api/v1/events/:eventId/feedback/summary` | `COMMUNITY_HEAD`, `ADMIN` | View aggregate statistics (`responseCount`, `averageOverallRating`, `averageOrganizationRating`, `averageVenueRating`, `averageContentQualityRating`, `averageManagementRating`) and qualitative attendee comments. Scoped to assigned community for Community Heads. |
+| `GET` | `/api/v1/events/:eventId/feedback` | `COMMUNITY_HEAD`, `ADMIN` | Alias to `/summary` for contract compliance. |
 
 ---
 

@@ -3,6 +3,7 @@ const eventController = require('../controllers/event.controller');
 const registrationController = require('../controllers/registration.controller');
 const attendanceRoutes = require('./attendance.routes');
 const certificateController = require('../controllers/certificate.controller');
+const feedbackController = require('../controllers/feedback.controller');
 const { authenticate, optionalAuthenticate } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/rbac.middleware');
 
@@ -158,6 +159,42 @@ router.get(
   authenticate,
   requireRole('ADMIN', 'COMMUNITY_HEAD'),
   (req, res, next) => certificateController.getEventCertificates(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// Feedback Routes
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events/:eventId/feedback - Submit post-event feedback (Student)
+router.post(
+  '/:eventId/feedback',
+  authenticate,
+  requireRole('STUDENT'),
+  (req, res, next) => feedbackController.submitFeedback(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/feedback/my - Personal feedback for event (Student)
+router.get(
+  '/:eventId/feedback/my',
+  authenticate,
+  requireRole('STUDENT'),
+  (req, res, next) => feedbackController.getMyEventFeedback(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/feedback/summary - Aggregate feedback metrics (Community Head & Admin)
+router.get(
+  '/:eventId/feedback/summary',
+  authenticate,
+  requireRole('ADMIN', 'COMMUNITY_HEAD'),
+  (req, res, next) => feedbackController.getEventFeedbackSummary(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/feedback - Alias to summary (per API contract)
+router.get(
+  '/:eventId/feedback',
+  authenticate,
+  requireRole('ADMIN', 'COMMUNITY_HEAD'),
+  (req, res, next) => feedbackController.getEventFeedbackSummary(req, res, next)
 );
 
 // -----------------------------------------------------------------------------

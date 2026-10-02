@@ -69,6 +69,15 @@ export default function App() {
   const [certGenSummary, setCertGenSummary] = useState(null);
   const [generatingCertEventId, setGeneratingCertEventId] = useState(null);
 
+  // Feedback state
+  const [myFeedbacks, setMyFeedbacks] = useState([]);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [feedbackModalData, setFeedbackModalData] = useState(null);
+  const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
+  const [feedbackSummaryModalData, setFeedbackSummaryModalData] = useState(null);
+  const [feedbackSummaryLoading, setFeedbackSummaryLoading] = useState(false);
+  const [feedbackViewModalData, setFeedbackViewModalData] = useState(null);
+
   // Clear alert after 5 seconds
   useEffect(() => {
     if (alert) {
@@ -226,6 +235,7 @@ export default function App() {
       setStudentCommunities(commRes.data);
 
       loadStudentCertificates();
+      loadStudentFeedback();
     } catch (err) {
       setAlert({ type: 'error', message: `Student Data Error: ${err.message}` });
     }
@@ -241,6 +251,81 @@ export default function App() {
       setAlert({ type: 'error', message: `Certificates Error: ${err.message}` });
     } finally {
       setCertificatesLoading(false);
+    }
+  };
+
+  // Student Feedback Loader
+  const loadStudentFeedback = async () => {
+    setFeedbackLoading(true);
+    try {
+      const fbRes = await authFetch('/feedback/my-feedback');
+      setMyFeedbacks(fbRes.data || []);
+    } catch (err) {
+      console.error('Feedback loading error:', err);
+    } finally {
+      setFeedbackLoading(false);
+    }
+  };
+
+  // Open Feedback Modal
+  const handleOpenFeedbackModal = (reg) => {
+    setFeedbackModalData({
+      eventId: reg.eventId,
+      eventTitle: reg.event?.title || 'Society Event',
+      overallRating: 5,
+      organizationRating: 5,
+      venueRating: 5,
+      contentQualityRating: 5,
+      managementRating: 5,
+      comments: ''
+    });
+  };
+
+  // Submit Feedback
+  const handleSubmitFeedback = async (e) => {
+    e.preventDefault();
+    if (!feedbackModalData) return;
+    setFeedbackSubmitting(true);
+    setAlert(null);
+    try {
+      await authFetch(`/events/${feedbackModalData.eventId}/feedback`, {
+        method: 'POST',
+        body: JSON.stringify({
+          overallRating: Number(feedbackModalData.overallRating),
+          organizationRating: Number(feedbackModalData.organizationRating),
+          venueRating: Number(feedbackModalData.venueRating),
+          contentQualityRating: Number(feedbackModalData.contentQualityRating),
+          managementRating: Number(feedbackModalData.managementRating),
+          comments: feedbackModalData.comments
+        })
+      });
+      setAlert({
+        type: 'success',
+        message: '🎉 Feedback submitted successfully! Thank you for rating this event.'
+      });
+      setFeedbackModalData(null);
+      await loadStudentFeedback();
+    } catch (err) {
+      setAlert({ type: 'error', message: `Feedback Submission Error: ${err.message}` });
+    } finally {
+      setFeedbackSubmitting(false);
+    }
+  };
+
+  // View Aggregate Feedback Summary (Admin & Community Head)
+  const handleViewFeedbackSummary = async (eventId, eventTitle) => {
+    setFeedbackSummaryLoading(true);
+    setAlert(null);
+    try {
+      const res = await authFetch(`/events/${eventId}/feedback/summary`);
+      setFeedbackSummaryModalData({
+        ...res.data,
+        eventTitle: eventTitle || res.data.eventTitle
+      });
+    } catch (err) {
+      setAlert({ type: 'error', message: `Feedback Summary Error: ${err.message}` });
+    } finally {
+      setFeedbackSummaryLoading(false);
     }
   };
 
@@ -896,7 +981,7 @@ export default function App() {
                             <div style={{ fontSize: '0.8rem', color: 'var(--color-success)', textAlign: 'center', fontWeight: 600, padding: '0.35rem 0' }}>
                               ✓ Published / Live on Student Portal
                             </div>
-                            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.4rem' }}>
+                            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
@@ -916,6 +1001,16 @@ export default function App() {
                                   {generatingCertEventId === evt.id ? 'Generating...' : '📜 Certificates'}
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1 }}
+                                disabled={feedbackSummaryLoading}
+                                onClick={() => handleViewFeedbackSummary(evt.id, evt.title)}
+                                title="View Aggregate Student Feedback"
+                              >
+                                ⭐ Feedback
+                              </button>
                             </div>
                           </div>
                         )}
@@ -1087,7 +1182,7 @@ export default function App() {
                           <span className="meta-item">📅 {new Date(evt.startTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
                         </div>
                       </div>
-                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', gap: '0.5rem' }}>
+                      <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -1107,6 +1202,16 @@ export default function App() {
                             {generatingCertEventId === evt.id ? 'Generating...' : '📜 Issue Certs'}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={feedbackSummaryLoading}
+                          onClick={() => handleViewFeedbackSummary(evt.id, evt.title)}
+                          title="View Aggregate Student Feedback"
+                        >
+                          ⭐ Feedback
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -1407,6 +1512,68 @@ export default function App() {
                                         ⏳ Attendance: Not Marked (Venue Check-In Required)
                                       </span>
                                     )}
+                                  </div>
+
+                                  {/* Student Post-Event Feedback Action */}
+                                  <div style={{ marginTop: '0.65rem' }}>
+                                    {(() => {
+                                      const isCompleted = reg.event?.status === 'COMPLETED' || (reg.event?.endTime && new Date() >= new Date(reg.event.endTime));
+                                      const isPresent = reg.attendanceStatus === 'PRESENT';
+                                      const existingFeedback = myFeedbacks.find((fb) => fb.eventId === reg.eventId);
+
+                                      if (existingFeedback) {
+                                        return (
+                                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '6px', padding: '0.4rem 0.6rem' }}>
+                                            <span style={{ fontSize: '0.825rem', fontWeight: 600, color: '#6d28d9' }}>
+                                              ✓ Feedback Submitted ({existingFeedback.overallRating}/5 ⭐)
+                                            </span>
+                                            <button
+                                              type="button"
+                                              className="btn btn-secondary btn-sm"
+                                              onClick={() => setFeedbackViewModalData({ feedback: existingFeedback, eventTitle: reg.event?.title })}
+                                            >
+                                              View
+                                            </button>
+                                          </div>
+                                        );
+                                      }
+
+                                      if (isCompleted && isPresent) {
+                                        return (
+                                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '6px', padding: '0.4rem 0.6rem' }}>
+                                            <div>
+                                              <span style={{ fontSize: '0.825rem', fontWeight: 600, color: '#047857' }}>
+                                                Feedback Available
+                                              </span>
+                                              <div style={{ fontSize: '0.725rem', color: '#065f46' }}>
+                                                Event concluded & attendance verified
+                                              </div>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              className="btn btn-primary btn-sm"
+                                              onClick={() => handleOpenFeedbackModal(reg)}
+                                            >
+                                              ⭐ Give Feedback
+                                            </button>
+                                          </div>
+                                        );
+                                      }
+
+                                      if (isCompleted && !isPresent) {
+                                        return (
+                                          <div style={{ fontSize: '0.775rem', color: '#64748b', background: '#f8fafc', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '0.35rem 0.6rem' }}>
+                                            Feedback not eligible: Verified attendance (PRESENT) required
+                                          </div>
+                                        );
+                                      }
+
+                                      return (
+                                        <div style={{ fontSize: '0.775rem', color: '#64748b', background: '#f8fafc', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '0.35rem 0.6rem' }}>
+                                          Feedback form opens after event concludes
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
 
@@ -1997,6 +2164,330 @@ export default function App() {
 
               <div className="modal-footer">
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => setCertGenSummary(null)}>
+                  Close Summary
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* MODAL 4: STUDENT EVENT FEEDBACK SUBMISSION                     */}
+        {/* ------------------------------------------------------------- */}
+        {feedbackModalData && (
+          <div className="modal-backdrop" onClick={() => !feedbackSubmitting && setFeedbackModalData(null)}>
+            <div className="modal-content" style={{ maxWidth: '600px' }} onClick={(e) => e.stopPropagation()}>
+              <form onSubmit={handleSubmitFeedback}>
+                <div className="modal-header">
+                  <div>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
+                      ⭐ Event Experience Feedback
+                    </span>
+                    <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                      {feedbackModalData.eventTitle}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                    onClick={() => !feedbackSubmitting && setFeedbackModalData(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="modal-body">
+                  <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1.25rem' }}>
+                    Your evaluation helps collegiate societies maintain quality standards and improve future events. Rate each dimension on a 1–5 scale.
+                  </p>
+
+                  {/* Rating Dimension Helper */}
+                  {[
+                    { key: 'overallRating', label: 'Overall Experience *', desc: 'General satisfaction with the event' },
+                    { key: 'organizationRating', label: 'Organization & Logistics', desc: 'Schedule adherence, coordination, and announcements' },
+                    { key: 'venueRating', label: 'Venue & Facilities', desc: 'Comfort, seating, audiovisuals, and accessibility' },
+                    { key: 'contentQualityRating', label: 'Content Quality & Delivery', desc: 'Relevance, speaker effectiveness, and technical depth' },
+                    { key: 'managementRating', label: 'Management & Hospitality', desc: 'Team responsiveness, support, and engagement' }
+                  ].map(({ key, label, desc }) => (
+                    <div key={key} style={{ marginBottom: '1.1rem', background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                        <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>{label}</span>
+                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)' }}>
+                          {feedbackModalData[key]} / 5 ⭐
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginBottom: '0.5rem' }}>
+                        {desc}
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        {[1, 2, 3, 4, 5].map((num) => (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => setFeedbackModalData({ ...feedbackModalData, [key]: num })}
+                            style={{
+                              flex: 1,
+                              padding: '0.4rem 0',
+                              border: num <= feedbackModalData[key] ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                              background: num <= feedbackModalData[key] ? 'var(--color-primary-soft)' : '#ffffff',
+                              color: num <= feedbackModalData[key] ? 'var(--color-primary)' : 'var(--color-text-muted)',
+                              borderRadius: '6px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              fontSize: '0.85rem'
+                            }}
+                          >
+                            {num} ★
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* Optional Comments */}
+                  <div className="form-group" style={{ marginTop: '1rem', marginBottom: 0 }}>
+                    <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Comments & Suggestions (Optional)</span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                        {feedbackModalData.comments ? feedbackModalData.comments.length : 0} / 2000
+                      </span>
+                    </label>
+                    <textarea
+                      className="form-input"
+                      rows={3}
+                      maxLength={2000}
+                      placeholder="Share your highlights, takeaways, or recommendations for the society organizing team..."
+                      value={feedbackModalData.comments}
+                      onChange={(e) => setFeedbackModalData({ ...feedbackModalData, comments: e.target.value })}
+                      style={{ resize: 'vertical' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={feedbackSubmitting}
+                    onClick={() => setFeedbackModalData(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={feedbackSubmitting}
+                  >
+                    {feedbackSubmitting ? 'Submitting Feedback...' : 'Submit Feedback'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* MODAL 5: STUDENT PERSONAL FEEDBACK DETAILS VIEW               */}
+        {/* ------------------------------------------------------------- */}
+        {feedbackViewModalData && (
+          <div className="modal-backdrop" onClick={() => setFeedbackViewModalData(null)}>
+            <div className="modal-content" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-purple)', textTransform: 'uppercase' }}>
+                    ✓ My Submitted Evaluation
+                  </span>
+                  <h3 style={{ fontSize: '1.2rem', fontWeight: 700 }}>
+                    {feedbackViewModalData.eventTitle}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                  onClick={() => setFeedbackViewModalData(null)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="modal-body">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                  <div style={{ background: '#f5f3ff', padding: '0.75rem', borderRadius: '8px', border: '1px solid #ddd6fe', textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#7c3aed' }}>
+                      {feedbackViewModalData.feedback.overallRating} / 5 ⭐
+                    </div>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#6d28d9' }}>Overall Experience</div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--color-border)', textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.6rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {feedbackViewModalData.feedback.organizationRating || '—'} / 5
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Organization</div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--color-border)', textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.6rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {feedbackViewModalData.feedback.venueRating || '—'} / 5
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Venue & Facilities</div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--color-border)', textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.6rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {feedbackViewModalData.feedback.contentQualityRating || '—'} / 5
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Content Quality</div>
+                  </div>
+                </div>
+
+                <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--color-border)', marginBottom: '1rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                    {feedbackViewModalData.feedback.managementRating || '—'} / 5
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Management & Hospitality</div>
+                </div>
+
+                {feedbackViewModalData.feedback.comments ? (
+                  <div style={{ background: '#ffffff', padding: '0.85rem', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: '0.25rem', textTransform: 'uppercase' }}>
+                      My Written Comments
+                    </div>
+                    <p style={{ fontSize: '0.875rem', fontStyle: 'italic', color: 'var(--color-text-main)', margin: 0 }}>
+                      "{feedbackViewModalData.feedback.comments}"
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', textAlign: 'center', padding: '0.5rem 0' }}>
+                    No additional written comments provided.
+                  </div>
+                )}
+
+                <div style={{ fontSize: '0.75rem', color: '#94a3b8', textAlign: 'right', marginTop: '0.75rem' }}>
+                  Submitted on {new Date(feedbackViewModalData.feedback.submittedAt).toLocaleDateString()}
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFeedbackViewModalData(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* MODAL 6: AGGREGATE FEEDBACK SUMMARY (ADMIN & COMMUNITY HEAD)   */}
+        {/* ------------------------------------------------------------- */}
+        {feedbackSummaryModalData && (
+          <div className="modal-backdrop" onClick={() => setFeedbackSummaryModalData(null)}>
+            <div className="modal-content" style={{ maxWidth: '700px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
+                    📊 Event Feedback Analytics & Aggregates
+                  </span>
+                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                    {feedbackSummaryModalData.eventTitle}
+                  </h3>
+                  {feedbackSummaryModalData.community?.name && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                      🏛 {feedbackSummaryModalData.community.name}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                  onClick={() => setFeedbackSummaryModalData(null)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="modal-body">
+                {/* Stats Grid */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                  <div style={{ background: '#eff6ff', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid #bfdbfe' }}>
+                    <div style={{ fontSize: '2rem', fontWeight: 700, color: '#1d4ed8' }}>
+                      {feedbackSummaryModalData.responseCount}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e40af' }}>
+                      Responses Received
+                    </div>
+                  </div>
+                  <div style={{ background: '#f5f3ff', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid #ddd6fe' }}>
+                    <div style={{ fontSize: '2rem', fontWeight: 700, color: '#7c3aed' }}>
+                      {feedbackSummaryModalData.averageOverallRating > 0 ? `${feedbackSummaryModalData.averageOverallRating} ★` : '—'}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#6d28d9' }}>
+                      Average Overall
+                    </div>
+                  </div>
+                  <div style={{ background: '#ecfdf5', padding: '1rem', borderRadius: '8px', textAlign: 'center', border: '1px solid #a7f3d0' }}>
+                    <div style={{ fontSize: '2rem', fontWeight: 700, color: '#059669' }}>
+                      {feedbackSummaryModalData.averageContentQualityRating > 0 ? `${feedbackSummaryModalData.averageContentQualityRating} ★` : '—'}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#065f46' }}>
+                      Content Quality
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sub-Dimensions Breakdown */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', textAlign: 'center', border: '1px solid var(--color-border)' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {feedbackSummaryModalData.averageOrganizationRating > 0 ? `${feedbackSummaryModalData.averageOrganizationRating} / 5` : '—'}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Organization</div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', textAlign: 'center', border: '1px solid var(--color-border)' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {feedbackSummaryModalData.averageVenueRating > 0 ? `${feedbackSummaryModalData.averageVenueRating} / 5` : '—'}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Venue & Facilities</div>
+                  </div>
+                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', textAlign: 'center', border: '1px solid var(--color-border)' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                      {feedbackSummaryModalData.averageManagementRating > 0 ? `${feedbackSummaryModalData.averageManagementRating} / 5` : '—'}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Management</div>
+                  </div>
+                </div>
+
+                {/* Qualitative Attendee Comments */}
+                <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '1rem' }}>
+                  <h4 style={{ fontSize: '0.95rem', fontWeight: 600, marginBottom: '0.75rem' }}>
+                    💬 Attendee Feedback Comments ({feedbackSummaryModalData.comments?.length || 0})
+                  </h4>
+
+                  {(!feedbackSummaryModalData.comments || feedbackSummaryModalData.comments.length === 0) ? (
+                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--color-text-muted)', fontSize: '0.85rem', background: '#f8fafc', borderRadius: '8px' }}>
+                      No written comments provided for this event yet.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxHeight: '250px', overflowY: 'auto' }}>
+                      {feedbackSummaryModalData.comments.map((c) => (
+                        <div key={c.id} style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#7c3aed' }}>
+                              ⭐ Rating: {c.overallRating} / 5
+                            </span>
+                            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                              {new Date(c.submittedAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                          <p style={{ fontSize: '0.85rem', color: 'var(--color-text-main)', margin: 0, lineHeight: 1.4 }}>
+                            "{c.comments}"
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFeedbackSummaryModalData(null)}>
                   Close Summary
                 </button>
               </div>

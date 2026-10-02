@@ -8,6 +8,7 @@ const eventRoutes = require('./routes/event.routes');
 const registrationRoutes = require('./routes/registration.routes');
 const attendanceRoutes = require('./routes/attendance.routes');
 const certificateRoutes = require('./routes/certificate.routes');
+const feedbackRoutes = require('./routes/feedback.routes');
 
 const app = express();
 
@@ -34,6 +35,8 @@ app.use('/api/registrations', registrationRoutes);
 app.use('/api/v1/registrations', registrationRoutes);
 app.use('/api/certificates', certificateRoutes);
 app.use('/api/v1/certificates', certificateRoutes);
+app.use('/api/feedback', feedbackRoutes);
+app.use('/api/v1/feedback', feedbackRoutes);
 
 // Root route
 app.get('/', (req, res) => {
