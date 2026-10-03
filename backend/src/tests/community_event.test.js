@@ -136,6 +136,8 @@ async function runTests() {
   ];
 
   const mockEvents = [];
+  const mockRegistrations = [];
+  const mockCoordinators = [];
 
   // Wire Prisma Mock Operations
   const originalUserFindUnique = prisma.user.findUnique;
@@ -148,6 +150,12 @@ async function runTests() {
   const originalEventFindUnique = prisma.event.findUnique;
   const originalEventFindMany = prisma.event.findMany;
   const originalEventUpdate = prisma.event.update;
+  const originalEventRegistrationCount = prisma.eventRegistration?.count;
+  const originalEventRegistrationFindMany = prisma.eventRegistration?.findMany;
+  const originalEventRegistrationCreate = prisma.eventRegistration?.create;
+  const originalEventCoordinatorFindMany = prisma.eventCoordinatorAssignment?.findMany;
+  const originalTransaction = prisma.$transaction;
+  const originalNotificationCreateMany = prisma.notification?.createMany;
 
   prisma.user.findUnique = async ({ where }) => {
     if (where.id) return mockUsers.find((u) => u.id === where.id) || null;
@@ -219,14 +227,15 @@ async function runTests() {
   prisma.event.findMany = async ({ where }) => {
     return mockEvents
       .filter((e) => {
-        if (where.communityId && e.communityId !== where.communityId) return false;
-        if (where.status && e.status !== where.status) return false;
+        if (where?.communityId && e.communityId !== where.communityId) return false;
+        if (where?.status && e.status !== where.status) return false;
         return true;
       })
       .map((e) => {
         const community = mockCommunities.find((c) => c.id === e.communityId);
         const creator = mockUsers.find((u) => u.id === e.createdBy);
-        return { ...e, community, creator };
+        const registrations = mockRegistrations.filter((r) => r.eventId === e.id && r.status === 'REGISTERED');
+        return { ...e, community, creator, registrations };
       });
   };
 
@@ -236,6 +245,68 @@ async function runTests() {
     Object.assign(event, data, { updatedAt: new Date() });
     const community = mockCommunities.find((c) => c.id === event.communityId);
     return { ...event, community: { id: community.id, name: community.name } };
+  };
+
+  if (!prisma.eventRegistration) prisma.eventRegistration = {};
+  prisma.eventRegistration.count = async ({ where } = {}) => {
+    return mockRegistrations.filter((r) => {
+      if (where?.eventId && r.eventId !== where.eventId) return false;
+      if (where?.status && r.status !== where.status) return false;
+      return true;
+    }).length;
+  };
+
+  prisma.eventRegistration.findMany = async ({ where } = {}) => {
+    return mockRegistrations.filter((r) => {
+      if (where?.eventId && r.eventId !== where.eventId) return false;
+      if (where?.userId && r.userId !== where.userId) return false;
+      if (where?.status && r.status !== where.status) return false;
+      return true;
+    });
+  };
+
+  prisma.eventRegistration.findUnique = async ({ where } = {}) => {
+    if (where?.id) return mockRegistrations.find((r) => r.id === where.id) || null;
+    if (where?.eventId_userId) {
+      return mockRegistrations.find(
+        (r) => r.eventId === where.eventId_userId.eventId && r.userId === where.eventId_userId.userId
+      ) || null;
+    }
+    return null;
+  };
+
+  prisma.eventRegistration.create = async ({ data }) => {
+    const reg = {
+      id: `reg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ...data,
+      registeredAt: new Date()
+    };
+    mockRegistrations.push(reg);
+    return reg;
+  };
+
+  if (!prisma.eventCoordinatorAssignment) prisma.eventCoordinatorAssignment = {};
+  prisma.eventCoordinatorAssignment.findMany = async ({ where } = {}) => {
+    return mockCoordinators.filter((c) => {
+      if (where?.eventId && c.eventId !== where.eventId) return false;
+      if (where?.userId && c.userId !== where.userId) return false;
+      if (where?.isActive !== undefined && c.isActive !== where.isActive) return false;
+      return true;
+    });
+  };
+
+  prisma.$transaction = async (fn) => {
+    if (typeof fn === 'function') {
+      return fn(prisma);
+    }
+    return Promise.all(fn);
+  };
+
+  const mockNotifications = [];
+  if (!prisma.notification) prisma.notification = {};
+  prisma.notification.createMany = async ({ data }) => {
+    mockNotifications.push(...data);
+    return { count: data.length };
   };
 
   // Start ephemeral HTTP server
@@ -763,7 +834,7 @@ async function runTests() {
     recordFail('Scenario C: Community Head cannot edit PENDING_APPROVAL event', err);
   }
 
-  // Scenario D: Community Head cannot edit PUBLISHED event
+  // Scenario D: Community Head can edit own PUBLISHED event (transitions to PENDING_APPROVAL)
   try {
     const res = await fetch(`${baseUrl}/api/v1/events/${createdEventId}`, {
       method: 'PATCH',
@@ -772,15 +843,20 @@ async function runTests() {
         Authorization: `Bearer ${codingHeadToken}`
       },
       body: JSON.stringify({
-        title: 'Editing Published Event'
+        title: 'Full-Stack Hackathon 2026 - Revised',
+        venue: 'Computer Center Lab 4'
       })
     });
     const body = await res.json();
-    assert.strictEqual(res.status, 400, 'Editing PUBLISHED event must return 400');
-    assert.strictEqual(body.error.code, 'INVALID_STATUS_TRANSITION');
-    recordPass('Scenario D: Community Head cannot edit PUBLISHED event (400 INVALID_STATUS_TRANSITION)');
+    assert.strictEqual(res.status, 200, 'Editing PUBLISHED event should return 200');
+    assert.strictEqual(body.success, true);
+    assert.strictEqual(body.data.id, createdEventId, 'Must update existing event in-place');
+    assert.strictEqual(body.data.title, 'Full-Stack Hackathon 2026 - Revised');
+    assert.strictEqual(body.data.venue, 'Computer Center Lab 4');
+    assert.strictEqual(body.data.status, 'PENDING_APPROVAL', 'Status must transition to PENDING_APPROVAL');
+    recordPass('Scenario D: Community Head can edit own PUBLISHED event (transitions to PENDING_APPROVAL)');
   } catch (err) {
-    recordFail('Scenario D: Community Head cannot edit PUBLISHED event', err);
+    recordFail('Scenario D: Community Head can edit own PUBLISHED event', err);
   }
 
   // Scenario E: Admin can return PENDING_APPROVAL -> DRAFT
@@ -985,6 +1061,367 @@ async function runTests() {
     recordFail('Scenario M: Existing approve/publish workflow still passes', err);
   }
 
+  // ===========================================================================
+  // CHECKPOINT B-2a: PUBLISHED EVENT EDITING & CAPACITY GUARD TESTS
+  // Scenarios A through N
+  // ===========================================================================
+
+  // Dedicated Published Event Setup for B-2a
+  let b2aEventId = null;
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        title: 'B-2a Coding Hackathon',
+        description: 'Testing published event editing and capacity safety guard.',
+        category: 'Technical',
+        venue: 'Engineering Hall C',
+        startTime: '2028-10-10T10:00:00Z',
+        endTime: '2028-10-10T18:00:00Z',
+        capacity: 100,
+        registrationDeadline: '2028-10-09T23:59:59Z',
+        isCertificateEnabled: true
+      })
+    });
+    const body = await res.json();
+    b2aEventId = body.data.id;
+
+    // Submit -> PENDING_APPROVAL
+    await fetch(`${baseUrl}/api/v1/events/${b2aEventId}/submit`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${codingHeadToken}` }
+    });
+
+    // Admin approves -> PUBLISHED
+    await fetch(`${baseUrl}/api/v1/events/${b2aEventId}/approve`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+
+    // Populate 75 active registrations
+    for (let i = 1; i <= 75; i++) {
+      mockRegistrations.push({
+        id: `reg-b2a-${i}`,
+        eventId: b2aEventId,
+        userId: `student-user-${i}`,
+        status: 'REGISTERED',
+        registeredAt: new Date()
+      });
+    }
+
+    // Populate 2 event coordinators
+    mockCoordinators.push(
+      {
+        id: 'coord-b2a-1',
+        eventId: b2aEventId,
+        userId: 'student-coord-1',
+        isActive: true,
+        assignedBy: '22222222-2222-2222-2222-222222222222',
+        createdAt: new Date()
+      },
+      {
+        id: 'coord-b2a-2',
+        eventId: b2aEventId,
+        userId: 'student-coord-2',
+        isActive: true,
+        assignedBy: '22222222-2222-2222-2222-222222222222',
+        createdAt: new Date()
+      }
+    );
+  } catch (err) {
+    console.error('Failed to set up B-2a event fixture:', err);
+  }
+
+  // B-2a Test B: Community Head cannot edit another community's PUBLISHED event (403)
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${culturalHeadToken}` // Different community head!
+      },
+      body: JSON.stringify({
+        title: 'Cultural Head Hijack Attempt'
+      })
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 403, 'Editing another community published event must return 403');
+    assert.strictEqual(body.error.code, 'FORBIDDEN');
+    recordPass("B-2a Scenario B: Community Head cannot edit another community's PUBLISHED event (403 FORBIDDEN)");
+  } catch (err) {
+    recordFail("B-2a Scenario B: Community Head cannot edit another community's PUBLISHED event", err);
+  }
+
+  // B-2a Test D: Community Head cannot edit COMPLETED event (400 INVALID_STATUS_TRANSITION)
+  let completedEventId = null;
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        title: 'Completed Test Event',
+        description: 'Event to test completed status edit restriction.',
+        category: 'Technical',
+        venue: 'Room 303',
+        startTime: '2028-11-01T10:00:00Z',
+        endTime: '2028-11-01T14:00:00Z',
+        capacity: 50,
+        registrationDeadline: '2028-10-31T23:59:59Z'
+      })
+    });
+    const body = await res.json();
+    completedEventId = body.data.id;
+    // Set status to COMPLETED
+    const compEvent = mockEvents.find((e) => e.id === completedEventId);
+    compEvent.status = 'COMPLETED';
+
+    const editRes = await fetch(`${baseUrl}/api/v1/events/${completedEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({ title: 'Attempt Edit Completed' })
+    });
+    const editBody = await editRes.json();
+    assert.strictEqual(editRes.status, 400, 'Editing COMPLETED event must return 400');
+    assert.strictEqual(editBody.error.code, 'INVALID_STATUS_TRANSITION');
+    recordPass('B-2a Scenario D: Community Head cannot edit COMPLETED event (400 INVALID_STATUS_TRANSITION)');
+  } catch (err) {
+    recordFail('B-2a Scenario D: Community Head cannot edit COMPLETED event', err);
+  }
+
+  // B-2a Test E: Community Head cannot edit CANCELLED event (400 INVALID_STATUS_TRANSITION)
+  let cancelledEventId = null;
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        title: 'Cancelled Test Event',
+        description: 'Event to test cancelled status edit restriction.',
+        category: 'Technical',
+        venue: 'Room 304',
+        startTime: '2028-11-05T10:00:00Z',
+        endTime: '2028-11-05T14:00:00Z',
+        capacity: 50,
+        registrationDeadline: '2028-11-04T23:59:59Z'
+      })
+    });
+    const body = await res.json();
+    cancelledEventId = body.data.id;
+    // Set status to CANCELLED
+    const cancEvent = mockEvents.find((e) => e.id === cancelledEventId);
+    cancEvent.status = 'CANCELLED';
+
+    const editRes = await fetch(`${baseUrl}/api/v1/events/${cancelledEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({ title: 'Attempt Edit Cancelled' })
+    });
+    const editBody = await editRes.json();
+    assert.strictEqual(editRes.status, 400, 'Editing CANCELLED event must return 400');
+    assert.strictEqual(editBody.error.code, 'INVALID_STATUS_TRANSITION');
+    recordPass('B-2a Scenario E: Community Head cannot edit CANCELLED event (400 INVALID_STATUS_TRANSITION)');
+  } catch (err) {
+    recordFail('B-2a Scenario E: Community Head cannot edit CANCELLED event', err);
+  }
+
+  // B-2a Test F: Capacity below active registrations rejected (CAPACITY_TOO_LOW)
+  // b2aEventId has 75 active registrations. Attempting to set capacity to 70 must be rejected.
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        capacity: 70
+      })
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 400, 'Reducing capacity below active registrations must return 400');
+    assert.strictEqual(body.error.code, 'CAPACITY_TOO_LOW');
+
+    // Verify existing registrations remain unchanged
+    const activeCount = mockRegistrations.filter(r => r.eventId === b2aEventId && r.status === 'REGISTERED').length;
+    assert.strictEqual(activeCount, 75, 'Active registrations must remain unchanged (75)');
+
+    // Verify event status remained PUBLISHED (not modified due to failure)
+    const targetEvent = mockEvents.find(e => e.id === b2aEventId);
+    assert.strictEqual(targetEvent.status, 'PUBLISHED', 'Event must remain PUBLISHED on rejected edit');
+    recordPass('B-2a Scenario F: Capacity below active registrations rejected (400 CAPACITY_TOO_LOW) & data unchanged');
+  } catch (err) {
+    recordFail('B-2a Scenario F: Capacity below active registrations rejected', err);
+  }
+
+  // B-2a Test G & A: Capacity exactly equal to active registration count succeeds (200, status -> PENDING_APPROVAL)
+  // b2aEventId has 75 registrations. Setting capacity to exactly 75 must succeed!
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        title: 'B-2a Coding Hackathon - Capacity 75',
+        capacity: 75
+      })
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 200, 'Capacity equal to active registrations must return 200');
+    assert.strictEqual(body.data.id, b2aEventId, 'Event ID must be preserved');
+    assert.strictEqual(body.data.capacity, 75, 'Capacity must be updated to 75');
+    assert.strictEqual(body.data.title, 'B-2a Coding Hackathon - Capacity 75');
+    assert.strictEqual(body.data.status, 'PENDING_APPROVAL', 'Status must transition from PUBLISHED to PENDING_APPROVAL');
+    recordPass('B-2a Scenario G & A: Community Head edits own PUBLISHED event with capacity == active registrations (succeeds -> PENDING_APPROVAL)');
+  } catch (err) {
+    recordFail('B-2a Scenario G & A: Capacity equal to active registration count', err);
+  }
+
+  // B-2a Test C: Community Head cannot edit PENDING_APPROVAL event
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        title: 'Tampering while in PENDING_APPROVAL'
+      })
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 400, 'Editing PENDING_APPROVAL event must return 400');
+    assert.strictEqual(body.error.code, 'INVALID_STATUS_TRANSITION');
+    recordPass('B-2a Scenario C: Community Head cannot edit PENDING_APPROVAL event (400 INVALID_STATUS_TRANSITION)');
+  } catch (err) {
+    recordFail('B-2a Scenario C: Community Head cannot edit PENDING_APPROVAL event', err);
+  }
+
+  // B-2a Test I: Existing registrations remain intact after published-event edit
+  try {
+    const activeRegs = mockRegistrations.filter(r => r.eventId === b2aEventId && r.status === 'REGISTERED');
+    assert.strictEqual(activeRegs.length, 75, 'All 75 registrations must remain intact');
+    recordPass('B-2a Scenario I: Existing registrations remain intact after published-event edit');
+  } catch (err) {
+    recordFail('B-2a Scenario I: Existing registrations remain intact', err);
+  }
+
+  // B-2a Test J: Existing coordinator assignments remain intact
+  try {
+    const coords = mockCoordinators.filter(c => c.eventId === b2aEventId);
+    assert.strictEqual(coords.length, 2, 'All coordinator assignments must remain intact');
+    recordPass('B-2a Scenario J: Existing coordinator assignments remain intact');
+  } catch (err) {
+    recordFail('B-2a Scenario J: Existing coordinator assignments remain intact', err);
+  }
+
+  // B-2a Test K: Edited event no longer appears in published discovery while pending approval
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/published`);
+    const body = await res.json();
+    assert.strictEqual(res.status, 200);
+    const found = body.data.some(e => e.id === b2aEventId);
+    assert.strictEqual(found, false, 'Edited event in PENDING_APPROVAL must NOT appear in published discovery');
+    recordPass('B-2a Scenario K: Edited event no longer appears in published discovery while pending approval');
+  } catch (err) {
+    recordFail('B-2a Scenario K: Edited event no longer appears in published discovery', err);
+  }
+
+  // B-2a Test L: New registration is rejected while event is pending approval
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${studentToken}`
+      }
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 400, 'Registration on PENDING_APPROVAL event must return 400');
+    assert.strictEqual(body.error.code, 'EVENT_NOT_AVAILABLE');
+    recordPass('B-2a Scenario L: New registration is rejected while event is pending approval (400 EVENT_NOT_AVAILABLE)');
+  } catch (err) {
+    recordFail('B-2a Scenario L: New registration is rejected while event is pending approval', err);
+  }
+
+  // B-2a Test M: Admin can approve the edited event -> status becomes PUBLISHED
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}/approve`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 200, 'Admin approval of edited event must return 200');
+    assert.strictEqual(body.data.status, 'PUBLISHED', 'Status must return to PUBLISHED');
+
+    // Confirm it reappears in published discovery
+    const pubRes = await fetch(`${baseUrl}/api/v1/events/published`);
+    const pubBody = await pubRes.json();
+    const found = pubBody.data.some(e => e.id === b2aEventId);
+    assert.strictEqual(found, true, 'Approved event must reappear in published discovery');
+    recordPass('B-2a Scenario M: Admin can approve the edited event (status becomes PUBLISHED & reappears in discovery)');
+  } catch (err) {
+    recordFail('B-2a Scenario M: Admin can approve the edited event', err);
+  }
+
+  // B-2a Test H: Capacity greater than active registration count succeeds
+  // Event is now PUBLISHED again with capacity 75 and 75 registrations.
+  // Setting capacity to 120 (> 75) must succeed!
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${codingHeadToken}`
+      },
+      body: JSON.stringify({
+        capacity: 120
+      })
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 200, 'Capacity greater than active registrations must return 200');
+    assert.strictEqual(body.data.capacity, 120);
+    assert.strictEqual(body.data.status, 'PENDING_APPROVAL');
+    recordPass('B-2a Scenario H: Capacity greater than active registration count succeeds (200, status -> PENDING_APPROVAL)');
+  } catch (err) {
+    recordFail('B-2a Scenario H: Capacity greater than active registration count succeeds', err);
+  }
+
+  // B-2a Test N: Admin can reject the edited event -> status becomes DRAFT
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${b2aEventId}/reject`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ reason: 'Reverting for adjustments' })
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 200, 'Admin rejection of edited event must return 200');
+    assert.strictEqual(body.data.status, 'DRAFT', 'Status must transition to DRAFT');
+    recordPass('B-2a Scenario N: Admin can reject the edited event (status becomes DRAFT)');
+  } catch (err) {
+    recordFail('B-2a Scenario N: Admin can reject the edited event', err);
+  }
+
   // Cleanup
   prisma.user.findUnique = originalUserFindUnique;
   prisma.community.findUnique = originalCommunityFindUnique;
@@ -996,6 +1433,12 @@ async function runTests() {
   prisma.event.findUnique = originalEventFindUnique;
   prisma.event.findMany = originalEventFindMany;
   prisma.event.update = originalEventUpdate;
+  if (originalEventRegistrationCount) prisma.eventRegistration.count = originalEventRegistrationCount;
+  if (originalEventRegistrationFindMany) prisma.eventRegistration.findMany = originalEventRegistrationFindMany;
+  if (originalEventRegistrationCreate) prisma.eventRegistration.create = originalEventRegistrationCreate;
+  if (originalEventCoordinatorFindMany) prisma.eventCoordinatorAssignment.findMany = originalEventCoordinatorFindMany;
+  if (originalTransaction) prisma.$transaction = originalTransaction;
+  if (originalNotificationCreateMany) prisma.notification.createMany = originalNotificationCreateMany;
 
   await new Promise((resolve) => server.close(resolve));
 

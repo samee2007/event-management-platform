@@ -78,6 +78,11 @@ export default function App() {
   const [feedbackSummaryLoading, setFeedbackSummaryLoading] = useState(false);
   const [feedbackViewModalData, setFeedbackViewModalData] = useState(null);
 
+  // Notification state
+  const [notifications, setNotifications] = useState([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+
   // Clear alert after 5 seconds
   useEffect(() => {
     if (alert) {
@@ -102,7 +107,11 @@ export default function App() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const errorMsg = data?.error?.message || `Request failed with status ${res.status}`;
-      throw new Error(errorMsg);
+      const err = new Error(errorMsg);
+      err.code = data?.error?.code;
+      err.status = res.status;
+      err.data = data;
+      throw err;
     }
     return data;
   };
@@ -236,8 +245,49 @@ export default function App() {
 
       loadStudentCertificates();
       loadStudentFeedback();
+      loadNotifications();
     } catch (err) {
       setAlert({ type: 'error', message: `Student Data Error: ${err.message}` });
+    }
+  };
+
+  // Student Notification Loader
+  const loadNotifications = async () => {
+    if (!token) return;
+    setNotificationsLoading(true);
+    try {
+      const res = await authFetch('/notifications');
+      setNotifications(res.data || []);
+    } catch (err) {
+      console.error('Notifications loading error:', err);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  };
+
+  // Mark single notification as read
+  const handleMarkNotificationRead = async (notificationId) => {
+    try {
+      await authFetch(`/notifications/${notificationId}/read`, {
+        method: 'PATCH'
+      });
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n))
+      );
+    } catch (err) {
+      setAlert({ type: 'error', message: `Failed to mark notification as read: ${err.message}` });
+    }
+  };
+
+  // Mark all notifications as read
+  const handleMarkAllNotificationsRead = async () => {
+    try {
+      await authFetch('/notifications/read-all', {
+        method: 'PATCH'
+      });
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch (err) {
+      setAlert({ type: 'error', message: `Failed to mark all as read: ${err.message}` });
     }
   };
 
@@ -471,8 +521,17 @@ export default function App() {
     return formatForDateTimeInput(new Date());
   };
 
-  // Community Head: Start Editing Existing Draft
+  // Community Head: Start Editing Existing Event (Draft or Published)
   const handleStartEdit = (evt) => {
+    if (myCommunity && evt.communityId && evt.communityId !== myCommunity.id) {
+      setAlert({ type: 'error', message: 'You cannot edit events for another community.' });
+      return;
+    }
+    if (evt.status !== 'DRAFT' && evt.status !== 'PUBLISHED') {
+      setAlert({ type: 'error', message: `Events in status ${evt.status} cannot be edited.` });
+      return;
+    }
+
     setEditingEventId(evt.id);
     setNewEvent({
       title: evt.title || '',
@@ -508,10 +567,30 @@ export default function App() {
     });
   };
 
-  // Community Head: Save Event (Create new or Update draft)
+  // Community Head: Save Event (Create new, Update draft, or Update published)
   const handleSaveEvent = async (e) => {
     e.preventDefault();
     setAlert(null);
+
+    // Required fields check
+    if (!newEvent.title || !newEvent.title.trim()) {
+      setAlert({ type: 'error', message: 'Event title is required.' });
+      return;
+    }
+    if (!newEvent.venue || !newEvent.venue.trim()) {
+      setAlert({ type: 'error', message: 'Event venue is required.' });
+      return;
+    }
+    if (!newEvent.description || !newEvent.description.trim()) {
+      setAlert({ type: 'error', message: 'Event description is required.' });
+      return;
+    }
+
+    const numCapacity = Number(newEvent.capacity);
+    if (!Number.isInteger(numCapacity) || numCapacity <= 0) {
+      setAlert({ type: 'error', message: 'Event capacity must be a positive integer.' });
+      return;
+    }
 
     // Frontend date validation
     const now = new Date();
@@ -546,11 +625,19 @@ export default function App() {
 
     try {
       if (editingEventId) {
+        const targetEvent = communityEvents.find((evt) => evt.id === editingEventId);
+        const wasPublished = targetEvent?.status === 'PUBLISHED';
+
         await authFetch(`/events/${editingEventId}`, {
           method: 'PATCH',
           body: JSON.stringify(newEvent)
         });
-        setAlert({ type: 'success', message: 'Event draft updated successfully!' });
+
+        if (wasPublished) {
+          setAlert({ type: 'success', message: 'Event changes submitted for admin approval.' });
+        } else {
+          setAlert({ type: 'success', message: 'Event draft updated successfully!' });
+        }
       } else {
         await authFetch('/events', {
           method: 'POST',
@@ -574,7 +661,14 @@ export default function App() {
       });
       loadCommunityHeadData();
     } catch (err) {
-      setAlert({ type: 'error', message: `Event Save Failed: ${err.message}` });
+      if (err.code === 'CAPACITY_TOO_LOW' || err.message?.includes('CAPACITY_TOO_LOW') || err.message?.includes('active confirmed registration')) {
+        setAlert({
+          type: 'error',
+          message: 'Capacity cannot be lower than the number of currently registered students.'
+        });
+      } else {
+        setAlert({ type: 'error', message: `Event Save Failed: ${err.message}` });
+      }
     }
   };
 
@@ -638,6 +732,99 @@ export default function App() {
 
         {user && (
           <div className="user-nav">
+            {/* Student In-App Notification Bell */}
+            {user.role === 'STUDENT' && (
+              <div className="notifications-wrapper" style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm notif-bell-btn"
+                  onClick={() => setShowNotifications((prev) => !prev)}
+                  title="View notifications"
+                  aria-label="View notifications"
+                >
+                  <span style={{ fontSize: '1.05rem', lineHeight: 1 }}>🔔</span>
+                  {notifications.filter((n) => !n.isRead).length > 0 && (
+                    <span className="notif-badge">
+                      {notifications.filter((n) => !n.isRead).length}
+                    </span>
+                  )}
+                </button>
+
+                {showNotifications && (
+                  <div className="notifications-popover">
+                    <div className="notif-header">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <strong style={{ fontSize: '0.9rem' }}>Notifications</strong>
+                        {notifications.filter((n) => !n.isRead).length > 0 && (
+                          <span className="notif-badge-pill">
+                            {notifications.filter((n) => !n.isRead).length} new
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        {notifications.some((n) => !n.isRead) && (
+                          <button
+                            type="button"
+                            className="notif-action-btn"
+                            onClick={handleMarkAllNotificationsRead}
+                            title="Mark all as read"
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="notif-close-btn"
+                          onClick={() => setShowNotifications(false)}
+                          aria-label="Close"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="notif-body">
+                      {notificationsLoading ? (
+                        <div className="notif-empty">Loading notifications...</div>
+                      ) : notifications.length === 0 ? (
+                        <div className="notif-empty">No notifications yet.</div>
+                      ) : (
+                        notifications.map((notif) => (
+                          <div
+                            key={notif.id}
+                            className={`notif-item ${notif.isRead ? 'read' : 'unread'}`}
+                          >
+                            <div className="notif-item-top">
+                              <span className="notif-type-tag">{notif.type ? notif.type.replace('_', ' ') : 'NOTIFICATION'}</span>
+                              <span className="notif-time">
+                                {new Date(notif.createdAt).toLocaleDateString([], {
+                                  month: 'short',
+                                  day: 'numeric'
+                                })}
+                              </span>
+                            </div>
+                            <div className="notif-item-title">{notif.title}</div>
+                            <div className="notif-item-msg">{notif.message}</div>
+                            {!notif.isRead && (
+                              <div className="notif-item-actions">
+                                <button
+                                  type="button"
+                                  className="notif-mark-btn"
+                                  onClick={() => handleMarkNotificationRead(notif.id)}
+                                >
+                                  Mark as read
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="user-badge">
               <span>{user.name}</span>
               <span className={`role-pill ${user.role.toLowerCase()}`}>{user.role}</span>
@@ -798,9 +985,19 @@ export default function App() {
               {/* Create/Edit Event Form Drawer */}
               {isCreatingEvent && (
                 <form onSubmit={handleSaveEvent} style={{ borderTop: '1px solid var(--color-border)', paddingTop: '1.25rem', marginBottom: '1.5rem' }}>
-                  <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--color-primary)' }}>
-                    {editingEventId ? '✏️ Edit Event Draft' : '+ Create New Event Draft'}
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', color: 'var(--color-primary)' }}>
+                    {editingEventId
+                      ? (communityEvents.find((evt) => evt.id === editingEventId)?.status === 'PUBLISHED'
+                          ? '✏️ Edit Published Event'
+                          : '✏️ Edit Event Draft')
+                      : '+ Create New Event Draft'}
                   </h3>
+
+                  {editingEventId && communityEvents.find((evt) => evt.id === editingEventId)?.status === 'PUBLISHED' && (
+                    <div style={{ fontSize: '0.85rem', color: 'var(--color-purple)', backgroundColor: 'var(--color-purple-bg, #f5f3ff)', padding: '0.6rem 0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid #ddd6fe' }}>
+                      ℹ️ Saving changes to an active published event will submit it for Admin approval (transitions to <strong>PENDING_APPROVAL</strong>).
+                    </div>
+                  )}
 
                   <div className="form-row">
                     <div className="form-group">
@@ -897,6 +1094,30 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="eventEligibility">Eligibility</label>
+                      <input
+                        id="eventEligibility"
+                        className="form-input"
+                        placeholder="e.g. Open to all students"
+                        value={newEvent.eligibility}
+                        onChange={(e) => setNewEvent({ ...newEvent, eligibility: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ display: 'flex', alignItems: 'center', marginTop: '1.75rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
+                        <input
+                          id="eventCertificateEnabled"
+                          type="checkbox"
+                          checked={newEvent.isCertificateEnabled}
+                          onChange={(e) => setNewEvent({ ...newEvent, isCertificateEnabled: e.target.checked })}
+                        />
+                        <span>Enable Digital Certificates (📜)</span>
+                      </label>
+                    </div>
+                  </div>
+
                   <div className="form-group">
                     <label className="form-label" htmlFor="eventDescription">Description *</label>
                     <textarea
@@ -982,6 +1203,14 @@ export default function App() {
                               ✓ Published / Live on Student Portal
                             </div>
                             <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1 }}
+                                onClick={() => handleStartEdit(evt)}
+                              >
+                                ✏️ Edit
+                              </button>
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"

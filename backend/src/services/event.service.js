@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const communityService = require('./community.service');
+const notificationService = require('./notification.service');
 const { validateEventInput } = require('../utils/validation');
 
 /**
@@ -173,7 +174,7 @@ class EventService {
         throw error;
       }
 
-      // Enforce status constraint: only DRAFT events can be edited
+      // Enforce status constraint: Community Head can edit DRAFT or PUBLISHED events
       if (event.status === 'PENDING_APPROVAL') {
         const error = new Error("Cannot edit event: Events in 'PENDING_APPROVAL' status cannot be edited while awaiting administrative review. If revisions are required, the event must first be returned to draft by an Administrator.");
         error.code = 'INVALID_STATUS_TRANSITION';
@@ -181,15 +182,22 @@ class EventService {
         throw error;
       }
 
-      if (event.status === 'PUBLISHED') {
-        const error = new Error("Cannot edit event: Events in 'PUBLISHED' status cannot be edited.");
+      if (event.status === 'COMPLETED') {
+        const error = new Error("Cannot edit event: Concluded events with status 'COMPLETED' cannot be edited.");
         error.code = 'INVALID_STATUS_TRANSITION';
         error.status = 400;
         throw error;
       }
 
-      if (event.status !== 'DRAFT') {
-        const error = new Error(`Cannot edit event: Only events in 'DRAFT' status can be edited (current status: '${event.status}')`);
+      if (event.status === 'CANCELLED') {
+        const error = new Error("Cannot edit event: Cancelled events cannot be edited.");
+        error.code = 'INVALID_STATUS_TRANSITION';
+        error.status = 400;
+        throw error;
+      }
+
+      if (event.status !== 'DRAFT' && event.status !== 'PUBLISHED') {
+        const error = new Error(`Cannot edit event: Only events in 'DRAFT' or 'PUBLISHED' status can be edited (current status: '${event.status}')`);
         error.code = 'INVALID_STATUS_TRANSITION';
         error.status = 400;
         throw error;
@@ -220,6 +228,29 @@ class EventService {
       throw error;
     }
 
+    // Capacity safety check: new capacity cannot be lower than current active confirmed registrations count
+    let activeRegisteredCount = 0;
+    if (typeof prisma.eventRegistration?.count === 'function') {
+      activeRegisteredCount = await prisma.eventRegistration.count({
+        where: {
+          eventId,
+          status: 'REGISTERED'
+        }
+      });
+    }
+
+    if (Number(mergedData.capacity) < activeRegisteredCount) {
+      const error = new Error(`Cannot reduce event capacity to ${mergedData.capacity}: Event already has ${activeRegisteredCount} active confirmed registration(s).`);
+      error.code = 'CAPACITY_TOO_LOW';
+      error.status = 400;
+      throw error;
+    }
+
+    // Determine target status: editing a PUBLISHED event transitions it to PENDING_APPROVAL
+    const targetStatus = (user.role === 'COMMUNITY_HEAD' && event.status === 'PUBLISHED')
+      ? 'PENDING_APPROVAL'
+      : event.status;
+
     // Update in-place without duplicating
     const updated = await prisma.event.update({
       where: { id: eventId },
@@ -233,7 +264,8 @@ class EventService {
         capacity: Number(mergedData.capacity),
         registrationDeadline: new Date(mergedData.registrationDeadline),
         eligibility: mergedData.eligibility ? mergedData.eligibility.trim() : null,
-        isCertificateEnabled: Boolean(mergedData.isCertificateEnabled)
+        isCertificateEnabled: Boolean(mergedData.isCertificateEnabled),
+        status: targetStatus
       },
       include: {
         community: {
@@ -367,17 +399,23 @@ class EventService {
       throw error;
     }
 
-    const updated = await prisma.event.update({
-      where: { id: eventId },
-      data: { status: 'PUBLISHED' },
-      include: {
-        community: {
-          select: { id: true, name: true }
+    // Atomic transaction: update event to PUBLISHED and dispatch EVENT_CHANGE notifications
+    // for previously registered active students if this is an edited event re-approval
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.event.update({
+        where: { id: eventId },
+        data: { status: 'PUBLISHED' },
+        include: {
+          community: {
+            select: { id: true, name: true }
+          }
         }
-      }
-    });
+      });
 
-    return updated;
+      await notificationService.createEventChangeNotifications(eventId, updated.title, tx);
+
+      return updated;
+    });
   }
 
   /**

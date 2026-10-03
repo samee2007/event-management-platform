@@ -26,6 +26,16 @@
   4. `COMPLETED`: Event conclusion timestamp passed; registration closed; attendance finalized; feedback open.
   5. `CANCELLED`: Withdrawn by organizer (cancellation workflow) or rejected by admin; registrations invalidated; notifications dispatched to registrants.
 - **Visibility Constraint:** An event created by a Community Head is strictly invisible to students while pending review, approval, or publishing. Students cannot register for events in `DRAFT`, `PENDING_APPROVAL`, or `CANCELLED` status.
+- **Published Event Editing & Lifecycle Transitions:**
+  - A Community Head may edit an existing `PUBLISHED` event belonging strictly to their own assigned community.
+  - A successful published-event edit atomically updates event fields and transitions status from `PUBLISHED` to `PENDING_APPROVAL`.
+  - The event requires Admin re-approval (`POST /api/v1/events/:id/approve` -> `PUBLISHED` or rejection back to `DRAFT`) before becoming `PUBLISHED` again.
+  - While in `PENDING_APPROVAL`, the event is excluded from published discovery and blocks new registrations (`EVENT_NOT_AVAILABLE`). Existing confirmed registrations remain active and visible in students' personal rosters.
+  - Events in `PENDING_APPROVAL`, `COMPLETED`, or `CANCELLED` cannot be edited by Community Heads (`INVALID_STATUS_TRANSITION`).
+- **Capacity Safety Guard:**
+  - When updating event capacity, `newCapacity` cannot be reduced below the count of active confirmed student registrations (`status === 'REGISTERED'`).
+  - If `newCapacity < activeRegisteredCount`, the update is rejected with HTTP 400 and error code `CAPACITY_TOO_LOW`.
+  - Existing registrations, coordinator assignments, attendance, feedback, and certificates are preserved intact.
 
 ---
 
@@ -145,3 +155,30 @@
 - **Details:**
   - No client-side parameter, header, or cookie can be trusted without server-side validation.
   - Identity must be drawn exclusively from the validated JWT claims, never from client-provided query or body parameters.
+
+---
+
+## 📌 Rule 13: In-App Event-Change Notifications (Checkpoint B-2b)
+- **Statement:** In-app notifications of type `EVENT_CHANGE` are generated strictly when an Administrator approves an edited, previously published event.
+- **Trigger Lifecycle:**
+  `PUBLISHED` → Community Head edits → `PENDING_APPROVAL` → Admin APPROVES → `PUBLISHED`
+- **Recipient Eligibility:**
+  An in-app notification is created for a student if and only if ALL conditions are met:
+  1. The student holds a registration record belonging to the approved event.
+  2. The registration status is active (`status === 'REGISTERED'`).
+  3. The student's account is active (`user.is_active === true`).
+  4. The registration existed prior to the administrator's re-approval.
+- **Exclusion Rules (No Notifications Created):**
+  - First-time event approval/publication (`DRAFT` → `PENDING_APPROVAL` → `PUBLISHED`): emits 0 notifications because new events have no prior registrations.
+  - Draft events or events entering `PENDING_APPROVAL` from `PUBLISHED`.
+  - Administrator rejection or return to draft (`PENDING_APPROVAL` → `DRAFT`).
+  - Students who cancelled their registration (`status === 'CANCELLED'`).
+  - Inactive or suspended student accounts.
+  - Students registering after the re-approval has already completed.
+  - Non-registered organizers, Community Heads, and Administrators.
+  - Event Coordinators who are not registered attendees.
+- **Delivery & Persistence:**
+  - Notifications are generated atomically within the Administrator's event approval database transaction.
+  - Notification fields: `type = 'EVENT_CHANGE'`, dynamic event title, concise explanatory message, `is_read = FALSE`.
+  - Duplicate Protection: Repeated or duplicate approval attempts are blocked by state-transition validation; identical reapproval calls do not duplicate notifications. Legitimate subsequent revisions and reapprovals emit fresh notifications.
+  - Scoping & Privacy: Students can access and mutate only their own notification records (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/:id/read`, `PATCH /api/v1/notifications/read-all`). Cross-user access is strictly forbidden (HTTP 403).

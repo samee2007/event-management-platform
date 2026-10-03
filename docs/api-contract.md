@@ -111,7 +111,7 @@
 | `GET` | `/api/v1/events` | Public | List published events (filters: category, society, date, status). |
 | `GET` | `/api/v1/events/:id` | Public | Retrieve full details of an event including seat availability and rules. |
 | `POST` | `/api/v1/events` | `COMMUNITY_HEAD`, `ADMIN` | Create a new event draft for a community (submits for Admin approval). |
-| `PATCH` | `/api/v1/events/:id` | `COMMUNITY_HEAD`, `ADMIN` | Update event information (scoped to authorized community head). |
+| `PATCH` | `/api/v1/events/:id` | `COMMUNITY_HEAD`, `ADMIN` | Update event details. Community Heads can edit `DRAFT` or `PUBLISHED` events in their assigned community. Editing a `PUBLISHED` event atomically transitions status to `PENDING_APPROVAL`. Enforces capacity guard (cannot reduce below active registrations count; rejects with `CAPACITY_TOO_LOW`). |
 | `PATCH` | `/api/v1/events/:id/status` | `ADMIN` | Approve, reject, or mark an event as published. |
 | `PATCH` | `/api/v1/events/:id/cancel` | `COMMUNITY_HEAD`, `ADMIN` | Cancel or withdraw an event (notifies registrants; available to Heads & Admin). |
 | `DELETE` | `/api/v1/events/:id` | `ADMIN` | **Admin only:** Permanently delete an event (unrestricted delete authority is restricted exclusively to Admin). |
@@ -177,13 +177,72 @@
 ---
 
 ### 9. Notifications (`/api/v1/notifications`)
-*Scope: In-app notifications and read state tracking.*
+*Scope: In-app notifications, event-change alerts, and read state tracking.*
+*Status: IMPLEMENTED (Checkpoint B-2b)*
 
-| Method | Endpoint | Access Role | Description |
+| Method | Endpoint | Access Role | Description / Notes |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/notifications` | Authenticated | Retrieve unread and recent notifications for the logged-in user (including "Notify Me" updates). |
-| `PATCH` | `/api/v1/notifications/:id/read` | Authenticated | Mark a single notification as read. |
-| `PATCH` | `/api/v1/notifications/read-all` | Authenticated | Mark all user notifications as read. |
+| `GET` | `/api/v1/notifications` | Authenticated | Retrieve in-app notifications for authenticated user, sorted by `createdAt` descending. |
+| `PATCH` | `/api/v1/notifications/:id/read` | Authenticated | Mark a single notification as read (`is_read: true`, `read_at: timestamp`). |
+| `PATCH` | `/api/v1/notifications/read-all` | Authenticated | Mark all notifications for authenticated user as read. |
+
+#### Request & Response Schemas:
+
+- **GET `/api/v1/notifications` Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Notifications retrieved successfully",
+  "data": [
+    {
+      "id": "77777777-7777-7777-7777-777777777771",
+      "userId": "44444444-4444-4444-4444-444444444441",
+      "eventId": "99999999-9999-9999-9999-999999999999",
+      "type": "EVENT_CHANGE",
+      "title": "Event Update: AI & Innovation Hackathon 2026",
+      "message": "AI & Innovation Hackathon 2026 has been updated and approved by the administrator.",
+      "isRead": false,
+      "createdAt": "2026-10-03T11:00:00.000Z",
+      "readAt": null,
+      "event": {
+        "id": "99999999-9999-9999-9999-999999999999",
+        "title": "AI & Innovation Hackathon 2026",
+        "status": "PUBLISHED"
+      }
+    }
+  ]
+}
+```
+
+- **PATCH `/api/v1/notifications/:id/read` Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Notification marked as read",
+  "data": {
+    "id": "77777777-7777-7777-7777-777777777771",
+    "userId": "44444444-4444-4444-4444-444444444441",
+    "isRead": true,
+    "readAt": "2026-10-03T11:15:00.000Z"
+  }
+}
+```
+
+- **PATCH `/api/v1/notifications/read-all` Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "All notifications marked as read",
+  "data": {
+    "updatedCount": 3
+  }
+}
+```
+
+- **Error Codes:**
+  - `NOTIFICATION_NOT_FOUND` (404): Notification with specified ID does not exist.
+  - `FORBIDDEN` (403): Notification belongs to another user.
+  - `MISSING_TOKEN` (401): Missing or malformed Authorization header.
 
 ---
 
