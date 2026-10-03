@@ -726,8 +726,7 @@ export default function App() {
       {/* Top Application Header */}
       <header className="app-header">
         <div className="brand-container">
-          <span className="brand-badge">REVIEW MVP</span>
-          <span className="brand-title">College Society Event Management</span>
+          <span className="brand-title">Centralized College Society Event Management Platform</span>
         </div>
 
         {user && (
