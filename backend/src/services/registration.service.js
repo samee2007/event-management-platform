@@ -76,6 +76,14 @@ class RegistrationService {
         throw error;
       }
 
+      // Check participation type: Individual registration not permitted for TEAM-only events
+      if (event.participationType === 'TEAM') {
+        const error = new Error('Cannot register individually for a team-only event. Please create or join a team.');
+        error.code = 'PARTICIPATION_TYPE_MISMATCH';
+        error.status = 400;
+        throw error;
+      }
+
       // 3. Registration deadline verification
       const now = new Date();
       if (now > new Date(event.registrationDeadline)) {
@@ -147,18 +155,20 @@ class RegistrationService {
         throw error;
       }
 
-      // 7. Atomic Capacity Check & Reservation Insertion via Transaction
+      // 7. Atomic Capacity Check & Reservation Insertion via MongoDB Replica-Set Transaction
       const executeTransaction = async (tx) => {
-        // In PostgreSQL environments, acquire a row-level lock on the event row
-        if (typeof tx.$queryRaw === 'function') {
-          try {
-            await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId}::uuid FOR UPDATE`;
-          } catch {
-            // In unit/mock testing environments where raw SQL is not available, proceed safely
+        // Fetch current event within transaction to ensure latest version and capacity
+        let currentEvent = event;
+        if (typeof tx.event?.findUnique === 'function') {
+          const freshEvent = await tx.event.findUnique({
+            where: { id: eventId }
+          });
+          if (freshEvent) {
+            currentEvent = freshEvent;
           }
         }
 
-        // Count current active confirmed registrations
+        // Count current active confirmed registrations within transaction snapshot
         const activeCount = await tx.eventRegistration.count({
           where: {
             eventId,
@@ -166,11 +176,34 @@ class RegistrationService {
           }
         });
 
-        if (activeCount >= event.capacity) {
+        if (activeCount >= currentEvent.capacity) {
           const error = new Error('Event has reached maximum capacity');
           error.code = 'CAPACITY_REACHED';
           error.status = 409;
           throw error;
+        }
+
+        // Optimistic Concurrency Control (OCC) for MongoDB:
+        // Atomically increment the event's version document within the transaction.
+        // Under MongoDB snapshot isolation, if a concurrent transaction modifies this document,
+        // MongoDB raises a WriteConflict, or updateMany returns count === 0 if version has moved.
+        if (typeof tx.event?.updateMany === 'function' && typeof currentEvent.version === 'number') {
+          const updateResult = await tx.event.updateMany({
+            where: {
+              id: eventId,
+              version: currentEvent.version
+            },
+            data: {
+              version: { increment: 1 }
+            }
+          });
+
+          if (updateResult.count === 0) {
+            const collisionError = new Error('Event registration is in high demand. Please retry.');
+            collisionError.code = 'CAPACITY_REACHED';
+            collisionError.status = 409;
+            throw collisionError;
+          }
         }
 
         // If user had previously cancelled this registration, reinstate it (satisfying DB unique constraint)
@@ -219,11 +252,29 @@ class RegistrationService {
         });
       };
 
-      // Wrap in prisma.$transaction if available
-      if (typeof prisma.$transaction === 'function') {
-        return prisma.$transaction(executeTransaction);
+      // Wrap in prisma.$transaction with WriteConflict and duplicate key error translation
+      try {
+        if (typeof prisma.$transaction === 'function') {
+          return await prisma.$transaction(executeTransaction);
+        }
+        return await executeTransaction(prisma);
+      } catch (err) {
+        // Handle MongoDB transaction write conflicts (Prisma P2034 or driver WriteConflict)
+        if (err.code === 'P2034' || (err.message && err.message.includes('WriteConflict'))) {
+          const conflictError = new Error('Event registration collision detected. Please retry.');
+          conflictError.code = 'CAPACITY_REACHED';
+          conflictError.status = 409;
+          throw conflictError;
+        }
+        // Handle race conditions triggering duplicate registration compound unique index (P2002)
+        if (err.code === 'P2002') {
+          const dupError = new Error('You are already registered for this event');
+          dupError.code = 'ALREADY_REGISTERED';
+          dupError.status = 409;
+          throw dupError;
+        }
+        throw err;
       }
-      return executeTransaction(prisma);
     });
   }
 
@@ -239,6 +290,13 @@ class RegistrationService {
       const error = new Error('Access denied: Only students can cancel their registrations');
       error.code = 'FORBIDDEN';
       error.status = 403;
+      throw error;
+    }
+
+    if (!eventId) {
+      const error = new Error('Event ID is required');
+      error.code = 'VALIDATION_ERROR';
+      error.status = 400;
       throw error;
     }
 
@@ -259,10 +317,25 @@ class RegistrationService {
       throw error;
     }
 
-    // Business rule: Cannot cancel registration after event start time
+    // Business rule: Cannot cancel registration if registration is linked to a team
+    if (registration.teamId) {
+      const error = new Error('Cannot cancel registration directly: This registration is part of a team. Please withdraw from your team instead.');
+      error.code = 'CANCELLATION_NOT_PERMITTED';
+      error.status = 400;
+      throw error;
+    }
+
+    // Business rule: Cannot cancel registration after event start time or if event is cancelled
     const now = new Date();
     if (registration.event && now >= new Date(registration.event.startTime)) {
       const error = new Error('Cannot cancel registration: Event has already started');
+      error.code = 'CANCELLATION_NOT_PERMITTED';
+      error.status = 400;
+      throw error;
+    }
+
+    if (registration.event && registration.event.status === 'CANCELLED') {
+      const error = new Error('Cannot cancel registration: Event has already been cancelled');
       error.code = 'CANCELLATION_NOT_PERMITTED';
       error.status = 400;
       throw error;
@@ -389,6 +462,14 @@ class RegistrationService {
             name: true,
             email: true,
             role: true
+          }
+        },
+        team: {
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            status: true
           }
         }
       }

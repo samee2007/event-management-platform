@@ -143,7 +143,8 @@ class CertificateService {
       include: {
         user: {
           select: { id: true, name: true, email: true, role: true }
-        }
+        },
+        team: true
       }
     });
 
@@ -166,14 +167,16 @@ class CertificateService {
 
     // 6. Evaluate Eligibility
     // A student qualifies if they have an active registration AND attendance === PRESENT
+    // If registration is team-linked, the team must be CONFIRMED
     const eligibleRegistrations = [];
     let skippedCount = 0;
 
     for (const reg of registrations) {
       const isRegistered = reg.status === 'REGISTERED';
       const isPresent = attendanceMap.get(reg.userId) === 'PRESENT';
+      const isTeamEligible = !reg.teamId || (reg.team && reg.team.status === 'CONFIRMED');
 
-      if (isRegistered && isPresent) {
+      if (isRegistered && isPresent && isTeamEligible) {
         eligibleRegistrations.push(reg);
       } else {
         skippedCount++;

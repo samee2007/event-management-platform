@@ -160,6 +160,9 @@ class AttendanceService {
           eventId: cleanEventId,
           userId: cleanStudentId
         }
+      },
+      include: {
+        team: true
       }
     });
 
@@ -175,6 +178,20 @@ class AttendanceService {
       error.code = 'REGISTRATION_CANCELLED';
       error.status = 400;
       throw error;
+    }
+
+    // Team confirmation verification: If registration is linked to a team, the team must be CONFIRMED
+    if (registration.teamId) {
+      const team = registration.team || (typeof prisma.team?.findUnique === 'function' ? await prisma.team.findUnique({ where: { id: registration.teamId } }) : null);
+
+      if (!team || team.status !== 'CONFIRMED') {
+        const error = new Error(
+          `Cannot mark attendance: Student belongs to team '${team?.name || 'Unknown'}' with status '${team?.status || 'NOT_FOUND'}'. Attendance is only permitted for CONFIRMED teams.`
+        );
+        error.code = 'TEAM_NOT_CONFIRMED';
+        error.status = 400;
+        throw error;
+      }
     }
 
     // 7. Idempotent Attendance Recording

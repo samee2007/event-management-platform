@@ -1,6 +1,6 @@
 // ==============================================================================
 // Prisma Schema: Centralized College Society Event Management Platform
-// Database Engine: PostgreSQL
+// Database Engine: MongoDB (Community Edition / Replica Set)
 // ==============================================================================
 
 generator client {
@@ -8,7 +8,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
   url      = env("DATABASE_URL")
 }
 
@@ -55,13 +55,41 @@ enum NotificationType {
   COMMUNITY_EVENT
 }
 
+/// Event-level participation mode
+enum ParticipationType {
+  INDIVIDUAL
+  TEAM
+  BOTH
+}
+
+/// Team lifecycle state
+enum TeamStatus {
+  FORMING
+  CONFIRMED
+  CANCELLED
+}
+
+/// Role of student within a team
+enum TeamRole {
+  LEADER
+  MEMBER
+}
+
+/// Teammate invitation and membership lifecycle state
+enum TeamMemberStatus {
+  INVITED
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+}
+
 // ------------------------------------------------------------------------------
 // MODELS
 // ------------------------------------------------------------------------------
 
 /// Central identity and credentials for all platform actors
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
+  id           String   @id @default(uuid()) @map("_id")
   name         String
   email        String   @unique
   passwordHash String   @map("password_hash")
@@ -72,10 +100,10 @@ model User {
 
   // Relationships
   communityHead           CommunityHead?
-  createdEvents           Event[]             @relation("EventCreator")
+  createdEvents           Event[]                      @relation("EventCreator")
   registrations           EventRegistration[]
-  studentAttendance       Attendance[]        @relation("StudentAttendance")
-  markedAttendanceRecords Attendance[]        @relation("AttendanceMarker")
+  studentAttendance       Attendance[]                 @relation("StudentAttendance")
+  markedAttendanceRecords Attendance[]                 @relation("AttendanceMarker")
   feedbacks               Feedback[]
   certificates            Certificate[]
   notifications           Notification[]
@@ -83,15 +111,18 @@ model User {
   auditLogs               AuditLog[]
   coordinations           EventCoordinatorAssignment[] @relation("EventCoordinator")
   assignedCoordinators    EventCoordinatorAssignment[] @relation("CoordinatorAssigner")
+  ledTeams                Team[]                       @relation("TeamLeader")
+  grantedTeamExceptions   Team[]                       @relation("TeamExceptionGranter")
+  teamMemberships         TeamMember[]                 @relation("UserTeamMemberships")
 
   @@map("users")
 }
 
 /// Official student society or community entity
 model Community {
-  id          String   @id @default(uuid()) @db.Uuid
+  id          String   @id @default(uuid()) @map("_id")
   name        String   @unique
-  description String   @db.Text
+  description String
   themeConfig Json?    @default("{}") @map("theme_config")
   isActive    Boolean  @default(true) @map("is_active")
   createdAt   DateTime @default(now()) @map("created_at")
@@ -107,9 +138,9 @@ model Community {
 
 /// Mapping of authorized users to communities they manage
 model CommunityHead {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @unique @map("user_id") @db.Uuid
-  communityId String   @map("community_id") @db.Uuid
+  id          String   @id @default(uuid()) @map("_id")
+  userId      String   @unique @map("user_id")
+  communityId String   @map("community_id")
   assignedAt  DateTime @default(now()) @map("assigned_at")
   isActive    Boolean  @default(true) @map("is_active")
 
@@ -123,27 +154,32 @@ model CommunityHead {
 
 /// Scheduled college society workshop, competition, or activity
 model Event {
-  id                   String      @id @default(uuid()) @db.Uuid
-  communityId          String      @map("community_id") @db.Uuid
-  createdBy            String      @map("created_by") @db.Uuid
+  id                   String            @id @default(uuid()) @map("_id")
+  communityId          String            @map("community_id")
+  createdBy            String            @map("created_by")
   title                String
-  description          String      @db.Text
+  description          String
   category             String
   venue                String
-  startTime            DateTime    @map("start_time")
-  endTime              DateTime    @map("end_time")
+  startTime            DateTime          @map("start_time")
+  endTime              DateTime          @map("end_time")
   capacity             Int
-  registrationDeadline DateTime    @map("registration_deadline")
+  version              Int               @default(0)
+  registrationDeadline DateTime          @map("registration_deadline")
   eligibility          String?
-  status               EventStatus @default(DRAFT)
-  isCertificateEnabled Boolean     @default(true) @map("is_certificate_enabled")
-  createdAt            DateTime    @default(now()) @map("created_at")
-  updatedAt            DateTime    @updatedAt @map("updated_at")
+  status               EventStatus       @default(DRAFT)
+  participationType    ParticipationType @default(INDIVIDUAL) @map("participation_type")
+  minTeamSize          Int               @default(1) @map("min_team_size")
+  maxTeamSize          Int               @default(1) @map("max_team_size")
+  isCertificateEnabled Boolean           @default(true) @map("is_certificate_enabled")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
 
   // Relationships
-  community     Community           @relation(fields: [communityId], references: [id], onDelete: Restrict)
-  creator       User                @relation("EventCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  community     Community                    @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  creator       User                         @relation("EventCreator", fields: [createdBy], references: [id], onDelete: Restrict)
   registrations EventRegistration[]
+  teams         Team[]
   attendances   Attendance[]
   feedbacks     Feedback[]
   certificates  Certificate[]
@@ -158,11 +194,12 @@ model Event {
   @@map("events")
 }
 
-/// Student event registration record
+/// Student event registration record (individual or team-affiliated)
 model EventRegistration {
-  id           String             @id @default(uuid()) @db.Uuid
-  eventId      String             @map("event_id") @db.Uuid
-  userId       String             @map("user_id") @db.Uuid
+  id           String             @id @default(uuid()) @map("_id")
+  eventId      String             @map("event_id")
+  userId       String             @map("user_id")
+  teamId       String?            @map("team_id")
   registeredAt DateTime           @default(now()) @map("registered_at")
   status       RegistrationStatus @default(REGISTERED)
   cancelledAt  DateTime?          @map("cancelled_at")
@@ -170,21 +207,73 @@ model EventRegistration {
   // Relationships
   event Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
   user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  team  Team? @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   @@unique([eventId, userId])
   @@index([userId])
+  @@index([teamId])
   @@index([eventId, status])
   @@map("event_registrations")
 }
 
+/// Student project, competition, or hackathon team
+model Team {
+  id                 String     @id @default(uuid()) @map("_id")
+  eventId            String     @map("event_id")
+  leaderId           String     @map("leader_id")
+  name               String
+  code               String     @unique
+  status             TeamStatus @default(FORMING)
+  isExceptionGranted Boolean    @default(false) @map("is_exception_granted")
+  exceptionGrantedBy String?    @map("exception_granted_by")
+  exceptionGrantedAt DateTime?  @map("exception_granted_at")
+  exceptionNotes     String?    @map("exception_notes")
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
+
+  // Relationships
+  event            Event               @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  leader           User                @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: Restrict)
+  exceptionGranter User?               @relation("TeamExceptionGranter", fields: [exceptionGrantedBy], references: [id], onDelete: SetNull)
+  members          TeamMember[]
+  registrations    EventRegistration[]
+
+  @@unique([eventId, name])
+  @@index([eventId])
+  @@index([leaderId])
+  @@index([status])
+  @@map("teams")
+}
+
+/// Individual membership and invitation state within a team
+model TeamMember {
+  id        String           @id @default(uuid()) @map("_id")
+  teamId    String           @map("team_id")
+  userId    String           @map("user_id")
+  email     String
+  role      TeamRole         @default(MEMBER)
+  status    TeamMemberStatus @default(INVITED)
+  invitedAt DateTime         @default(now()) @map("invited_at")
+  joinedAt  DateTime?        @map("joined_at")
+
+  // Relationships
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation("UserTeamMemberships", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([teamId, userId])
+  @@index([userId, status])
+  @@index([teamId, status])
+  @@map("team_members")
+}
+
 /// Verified physical or virtual event attendance record
 model Attendance {
-  id       String           @id @default(uuid()) @db.Uuid
-  eventId  String           @map("event_id") @db.Uuid
-  userId   String           @map("user_id") @db.Uuid
+  id       String           @id @default(uuid()) @map("_id")
+  eventId  String           @map("event_id")
+  userId   String           @map("user_id")
   status   AttendanceStatus @default(PRESENT)
   markedAt DateTime         @default(now()) @map("marked_at")
-  markedBy String           @map("marked_by") @db.Uuid
+  markedBy String           @map("marked_by")
 
   // Relationships
   event   Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
@@ -200,15 +289,15 @@ model Attendance {
 
 /// Multi-attribute post-event student evaluation and survey
 model Feedback {
-  id                   String   @id @default(uuid()) @db.Uuid
-  eventId              String   @map("event_id") @db.Uuid
-  userId               String   @map("user_id") @db.Uuid
+  id                   String   @id @default(uuid()) @map("_id")
+  eventId              String   @map("event_id")
+  userId               String   @map("user_id")
   overallRating        Int      @map("overall_rating")
   organizationRating   Int?     @map("organization_rating")
   venueRating          Int?     @map("venue_rating")
   contentQualityRating Int?     @map("content_quality_rating")
   managementRating     Int?     @map("management_rating")
-  comments             String?  @db.Text
+  comments             String?
   submittedAt          DateTime @default(now()) @map("submitted_at")
 
   // Relationships
@@ -223,9 +312,9 @@ model Feedback {
 
 /// Issued digital credential for verified attendees
 model Certificate {
-  id                String            @id @default(uuid()) @db.Uuid
-  eventId           String            @map("event_id") @db.Uuid
-  userId            String            @map("user_id") @db.Uuid
+  id                String            @id @default(uuid()) @map("_id")
+  eventId           String            @map("event_id")
+  userId            String            @map("user_id")
   certificateNumber String            @unique @map("certificate_number")
   certificateUrl    String            @map("certificate_url")
   issuedAt          DateTime          @default(now()) @map("issued_at")
@@ -243,12 +332,12 @@ model Certificate {
 
 /// In-app student and organizer notifications
 model Notification {
-  id        String           @id @default(uuid()) @db.Uuid
-  userId    String           @map("user_id") @db.Uuid
-  eventId   String?          @map("event_id") @db.Uuid
+  id        String           @id @default(uuid()) @map("_id")
+  userId    String           @map("user_id")
+  eventId   String?          @map("event_id")
   type      NotificationType
   title     String
-  message   String           @db.Text
+  message   String
   isRead    Boolean          @default(false) @map("is_read")
   createdAt DateTime         @default(now()) @map("created_at")
   readAt    DateTime?        @map("read_at")
@@ -265,9 +354,9 @@ model Notification {
 
 /// Community follow / "Notify Me" subscription for new event announcements
 model CommunityFollower {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
-  communityId String   @map("community_id") @db.Uuid
+  id          String   @id @default(uuid()) @map("_id")
+  userId      String   @map("user_id")
+  communityId String   @map("community_id")
   followedAt  DateTime @default(now()) @map("followed_at")
 
   // Relationships
@@ -282,8 +371,8 @@ model CommunityFollower {
 
 /// Historical append-only audit trail for administrative and governance actions
 model AuditLog {
-  id         String   @id @default(uuid()) @db.Uuid
-  userId     String?  @map("user_id") @db.Uuid
+  id         String   @id @default(uuid()) @map("_id")
+  userId     String?  @map("user_id")
   action     String
   entityType String   @map("entity_type")
   entityId   String?  @map("entity_id")
@@ -301,10 +390,10 @@ model AuditLog {
 
 /// Event-level coordinator assignment linking events to authorized student coordinators
 model EventCoordinatorAssignment {
-  id         String   @id @default(uuid()) @db.Uuid
-  eventId    String   @map("event_id") @db.Uuid
-  userId     String   @map("user_id") @db.Uuid
-  assignedBy String?  @map("assigned_by") @db.Uuid
+  id         String   @id @default(uuid()) @map("_id")
+  eventId    String   @map("event_id")
+  userId     String   @map("user_id")
+  assignedBy String?  @map("assigned_by")
   assignedAt DateTime @default(now()) @map("assigned_at")
   isActive   Boolean  @default(true) @map("is_active")
   createdAt  DateTime @default(now()) @map("created_at")

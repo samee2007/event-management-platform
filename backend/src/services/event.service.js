@@ -86,6 +86,9 @@ class EventService {
         registrationDeadline: new Date(eventData.registrationDeadline),
         eligibility: eventData.eligibility ? eventData.eligibility.trim() : null,
         status: 'DRAFT',
+        participationType: eventData.participationType || 'INDIVIDUAL',
+        minTeamSize: eventData.minTeamSize !== undefined ? Number(eventData.minTeamSize) : (eventData.participationType === 'TEAM' ? 2 : 1),
+        maxTeamSize: eventData.maxTeamSize !== undefined ? Number(eventData.maxTeamSize) : (eventData.participationType === 'TEAM' ? 2 : (eventData.participationType === 'BOTH' ? 2 : 1)),
         isCertificateEnabled: eventData.isCertificateEnabled !== undefined ? Boolean(eventData.isCertificateEnabled) : true
       },
       include: {
@@ -215,6 +218,9 @@ class EventService {
       capacity: updateData.capacity !== undefined ? updateData.capacity : event.capacity,
       registrationDeadline: updateData.registrationDeadline !== undefined ? updateData.registrationDeadline : event.registrationDeadline,
       eligibility: updateData.eligibility !== undefined ? updateData.eligibility : event.eligibility,
+      participationType: updateData.participationType !== undefined ? updateData.participationType : event.participationType,
+      minTeamSize: updateData.minTeamSize !== undefined ? Number(updateData.minTeamSize) : event.minTeamSize,
+      maxTeamSize: updateData.maxTeamSize !== undefined ? Number(updateData.maxTeamSize) : event.maxTeamSize,
       isCertificateEnabled: updateData.isCertificateEnabled !== undefined ? updateData.isCertificateEnabled : event.isCertificateEnabled
     };
 
@@ -246,6 +252,63 @@ class EventService {
       throw error;
     }
 
+    // Active teams safety check
+    let activeTeams = [];
+    if (typeof prisma.team?.findMany === 'function') {
+      activeTeams = await prisma.team.findMany({
+        where: {
+          eventId,
+          status: { not: 'CANCELLED' }
+        },
+        include: {
+          members: {
+            where: { status: 'ACCEPTED' }
+          }
+        }
+      });
+    }
+
+    if (activeTeams.length > 0) {
+      // 1. Cannot change participationType to INDIVIDUAL while active teams exist
+      if (mergedData.participationType === 'INDIVIDUAL') {
+        const error = new Error(
+          `Cannot change participation type to INDIVIDUAL: Event currently has ${activeTeams.length} active team(s). Active teams must be disbanded before switching to individual-only participation.`
+        );
+        error.code = 'ACTIVE_TEAMS_EXIST';
+        error.status = 400;
+        throw error;
+      }
+
+      const newMin = Number(mergedData.minTeamSize);
+      const newMax = Number(mergedData.maxTeamSize);
+
+      // 2. Cannot reduce maxTeamSize below any active team's accepted members count
+      for (const team of activeTeams) {
+        const acceptedCount = team.members ? team.members.filter((m) => m.status === 'ACCEPTED').length : 0;
+        if (acceptedCount > newMax) {
+          const error = new Error(
+            `Cannot reduce maximum team size to ${newMax}: Active team '${team.name}' already has ${acceptedCount} accepted member(s).`
+          );
+          error.code = 'TEAM_SIZE_BOUNDARY_VIOLATION';
+          error.status = 400;
+          throw error;
+        }
+      }
+
+      // 3. Cannot increase minTeamSize above an already-CONFIRMED team's accepted count (unless granted exception)
+      for (const team of activeTeams) {
+        const acceptedCount = team.members ? team.members.filter((m) => m.status === 'ACCEPTED').length : 0;
+        if (team.status === 'CONFIRMED' && !team.isExceptionGranted && acceptedCount < newMin) {
+          const error = new Error(
+            `Cannot increase minimum team size to ${newMin}: Confirmed team '${team.name}' currently has ${acceptedCount} accepted member(s).`
+          );
+          error.code = 'TEAM_SIZE_BOUNDARY_VIOLATION';
+          error.status = 400;
+          throw error;
+        }
+      }
+    }
+
     // Determine target status: editing a PUBLISHED event transitions it to PENDING_APPROVAL
     const targetStatus = (user.role === 'COMMUNITY_HEAD' && event.status === 'PUBLISHED')
       ? 'PENDING_APPROVAL'
@@ -264,6 +327,9 @@ class EventService {
         capacity: Number(mergedData.capacity),
         registrationDeadline: new Date(mergedData.registrationDeadline),
         eligibility: mergedData.eligibility ? mergedData.eligibility.trim() : null,
+        participationType: mergedData.participationType,
+        minTeamSize: Number(mergedData.minTeamSize),
+        maxTeamSize: Number(mergedData.maxTeamSize),
         isCertificateEnabled: Boolean(mergedData.isCertificateEnabled),
         status: targetStatus
       },

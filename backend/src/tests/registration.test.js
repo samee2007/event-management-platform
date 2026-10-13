@@ -283,6 +283,7 @@ async function runRegistrationTests() {
   const originalCommunityHeadFindUnique = prisma.communityHead.findUnique;
   const originalEventFindUnique = prisma.event.findUnique;
   const originalEventFindMany = prisma.event.findMany;
+  const originalEventUpdateMany = prisma.event.updateMany;
   const originalEventRegFindUnique = prisma.eventRegistration.findUnique;
   const originalEventRegFindMany = prisma.eventRegistration.findMany;
   const originalEventRegCount = prisma.eventRegistration.count;
@@ -326,6 +327,18 @@ async function runRegistrationTests() {
         const community = mockCommunities.find((c) => c.id === e.communityId);
         return { ...e, community };
       });
+  };
+
+  prisma.event.updateMany = async ({ where, data }) => {
+    const event = mockEvents.find((e) => e.id === where?.id);
+    if (!event) return { count: 0 };
+    if (where?.version !== undefined && (event.version || 0) !== where.version) {
+      return { count: 0 };
+    }
+    if (data?.version?.increment) {
+      event.version = (event.version || 0) + data.version.increment;
+    }
+    return { count: 1 };
   };
 
   prisma.eventRegistration.findUnique = async ({ where }) => {
@@ -417,6 +430,8 @@ async function runRegistrationTests() {
   const aliceToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444441', role: 'STUDENT' });
   const bobToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444442', role: 'STUDENT' });
   const charlieToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444443', role: 'STUDENT' });
+  const daveToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444444', role: 'STUDENT' });
+  const eveToken = signAccessToken({ userId: '44444444-4444-4444-4444-444444444445', role: 'STUDENT' });
 
   const publishedEventId = 'eeee1111-1111-1111-1111-111111111111'; // Capacity: 2
   const overlappingEventId = 'eeee2222-2222-2222-2222-222222222222';
@@ -751,12 +766,138 @@ async function runRegistrationTests() {
     recordFail('Scenario P: Concurrent registration attempts cannot exceed event capacity', err);
   }
 
+  // ---------------------------------------------------------------------------
+  // Test Q: DEDICATED REGISTRATION CANCELLATION SCENARIOS
+  // ---------------------------------------------------------------------------
+
+  // Test Q1: Successful student registration cancellation releases seat (200 OK)
+  try {
+    // Bob registers for non-overlapping event (Music Gala)
+    const regRes = await fetch(`${baseUrl}/api/v1/events/${nonOverlappingEventId}/register`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobToken}` }
+    });
+    assert.strictEqual(regRes.status, 201);
+
+    // Bob cancels his registration
+    const cancelRes = await fetch(`${baseUrl}/api/v1/events/${nonOverlappingEventId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobToken}` }
+    });
+    const cancelBody = await cancelRes.json();
+    assert.strictEqual(cancelRes.status, 200, 'Cancellation should return 200 OK');
+    assert.strictEqual(cancelBody.success, true);
+    assert.strictEqual(cancelBody.data.status, 'CANCELLED');
+    assert.ok(cancelBody.data.cancelledAt, 'cancelledAt must be recorded');
+    recordPass('Scenario Q1: Successful registration cancellation releases seat and transitions status to CANCELLED (200 OK)');
+  } catch (err) {
+    recordFail('Scenario Q1: Successful registration cancellation', err);
+  }
+
+  // Test Q2: Cancellation after event start time is rejected (400 CANCELLATION_NOT_PERMITTED)
+  try {
+    // Dave has an existing registration for an event that has already started / completed
+    const pastEventId = 'eeee-past-started-0001';
+    mockEvents.push({
+      id: pastEventId,
+      communityId: 'aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      createdBy: '22222222-2222-2222-2222-222222222222',
+      title: 'Ongoing / Past Workshop',
+      description: 'Started 2 hours ago',
+      category: 'Technical',
+      venue: 'Lab 2',
+      startTime: new Date(Date.now() - 2 * 60 * 60 * 1000), // 2 hours in the past
+      endTime: new Date(Date.now() + 2 * 60 * 60 * 1000),
+      capacity: 50,
+      registrationDeadline: new Date(Date.now() - 3 * 60 * 60 * 1000),
+      status: 'PUBLISHED',
+      isCertificateEnabled: true
+    });
+    mockRegistrations.push({
+      id: 'reg-dave-past-started',
+      eventId: pastEventId,
+      userId: '44444444-4444-4444-4444-444444444444', // Dave
+      status: 'REGISTERED',
+      registeredAt: new Date(Date.now() - 4 * 60 * 60 * 1000),
+      cancelledAt: null
+    });
+
+    const res = await fetch(`${baseUrl}/api/v1/events/${pastEventId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${daveToken}` }
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 400, 'Cancellation after event start must return 400');
+    assert.strictEqual(body.error.code, 'CANCELLATION_NOT_PERMITTED');
+    recordPass('Scenario Q2: Cancellation after event start time rejected with 400 CANCELLATION_NOT_PERMITTED');
+  } catch (err) {
+    recordFail('Scenario Q2: Cancellation after event start time rejected', err);
+  }
+
+  // Test Q3: Cancellation for non-existent registration returns 404 (REGISTRATION_NOT_FOUND)
+  try {
+    // Eve attempts to cancel registration for an event she never signed up for
+    const res = await fetch(`${baseUrl}/api/v1/events/${nonOverlappingEventId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${eveToken}` }
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 404, 'Non-existent registration cancellation must return 404');
+    assert.strictEqual(body.error.code, 'REGISTRATION_NOT_FOUND');
+    recordPass('Scenario Q3: Cancellation for non-existent registration returns 404 REGISTRATION_NOT_FOUND');
+  } catch (err) {
+    recordFail('Scenario Q3: Cancellation for non-existent registration returns 404', err);
+  }
+
+  // Test Q4: Cancellation of already-cancelled registration returns 404 (REGISTRATION_NOT_FOUND)
+  try {
+    // Bob attempts to cancel Music Gala again (was already cancelled in Test Q1)
+    const res = await fetch(`${baseUrl}/api/v1/events/${nonOverlappingEventId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobToken}` }
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 404, 'Repeated cancellation of already cancelled registration must return 404');
+    assert.strictEqual(body.error.code, 'REGISTRATION_NOT_FOUND');
+    recordPass('Scenario Q4: Cancellation of already-cancelled registration returns 404 REGISTRATION_NOT_FOUND');
+  } catch (err) {
+    recordFail('Scenario Q4: Cancellation of already-cancelled registration returns 404', err);
+  }
+
+  // Test Q5: Non-student actor rejected from cancellation endpoint (403 FORBIDDEN)
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${codingHeadToken}` }
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 403, 'Non-student cancellation must return 403 FORBIDDEN');
+    assert.strictEqual(body.error.code, 'FORBIDDEN');
+    recordPass('Scenario Q5: Non-student actor rejected from cancellation endpoint (403 FORBIDDEN)');
+  } catch (err) {
+    recordFail('Scenario Q5: Non-student actor rejected from cancellation endpoint', err);
+  }
+
+  // Test Q6: Unauthenticated request rejected from cancellation endpoint (401 MISSING_TOKEN)
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/cancel`, {
+      method: 'POST'
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 401, 'Unauthenticated cancellation must return 401 MISSING_TOKEN');
+    assert.strictEqual(body.error.code, 'MISSING_TOKEN');
+    recordPass('Scenario Q6: Unauthenticated cancellation request rejected (401 MISSING_TOKEN)');
+  } catch (err) {
+    recordFail('Scenario Q6: Unauthenticated cancellation request rejected', err);
+  }
+
   // Cleanup
   prisma.user.findUnique = originalUserFindUnique;
   prisma.community.findUnique = originalCommunityFindUnique;
   prisma.communityHead.findUnique = originalCommunityHeadFindUnique;
   prisma.event.findUnique = originalEventFindUnique;
   prisma.event.findMany = originalEventFindMany;
+  if (originalEventUpdateMany) prisma.event.updateMany = originalEventUpdateMany;
   prisma.eventRegistration.findUnique = originalEventRegFindUnique;
   prisma.eventRegistration.findMany = originalEventRegFindMany;
   prisma.eventRegistration.count = originalEventRegCount;

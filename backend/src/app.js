@@ -10,6 +10,7 @@ const attendanceRoutes = require('./routes/attendance.routes');
 const certificateRoutes = require('./routes/certificate.routes');
 const feedbackRoutes = require('./routes/feedback.routes');
 const notificationRoutes = require('./routes/notification.routes');
+const teamRoutes = require('./routes/team.routes');
 
 const app = express();
 
@@ -34,6 +35,8 @@ app.use('/api/events', eventRoutes);
 app.use('/api/v1/events', eventRoutes);
 app.use('/api/registrations', registrationRoutes);
 app.use('/api/v1/registrations', registrationRoutes);
+app.use('/api/teams', teamRoutes);
+app.use('/api/v1/teams', teamRoutes);
 app.use('/api/certificates', certificateRoutes);
 app.use('/api/v1/certificates', certificateRoutes);
 app.use('/api/feedback', feedbackRoutes);

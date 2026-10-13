@@ -5,6 +5,7 @@ const coordinatorController = require('../controllers/coordinator.controller');
 const attendanceRoutes = require('./attendance.routes');
 const certificateController = require('../controllers/certificate.controller');
 const feedbackController = require('../controllers/feedback.controller');
+const teamController = require('../controllers/team.controller');
 const { authenticate, optionalAuthenticate } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/rbac.middleware');
 
@@ -143,6 +144,25 @@ router.get(
   authenticate,
   requireRole('COMMUNITY_HEAD', 'ADMIN', 'STUDENT'),
   (req, res, next) => registrationController.getEventRoster(req, res, next)
+);
+
+// -----------------------------------------------------------------------------
+// Team Registration Routes (STUDENT) & Event Teams List
+// -----------------------------------------------------------------------------
+
+// POST /api/v1/events/:eventId/teams - Student create team for event
+router.post(
+  '/:eventId/teams',
+  authenticate,
+  requireRole('STUDENT'),
+  (req, res, next) => teamController.createTeam(req, res, next)
+);
+
+// GET /api/v1/events/:eventId/teams - List teams for event
+router.get(
+  '/:eventId/teams',
+  authenticate,
+  (req, res, next) => teamController.getTeamsForEvent(req, res, next)
 );
 
 // -----------------------------------------------------------------------------

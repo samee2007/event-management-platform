@@ -133,6 +133,78 @@ class NotificationService {
 
     return notificationRecords;
   }
+
+  /**
+   * Creates an in-app notification for a student invited to a team.
+   *
+   * @param {string} inviteeUserId - User ID of the invitee
+   * @param {string} teamName - Name of the team
+   * @param {string} eventTitle - Title of the event
+   * @param {string} inviterName - Name of the user sending the invite
+   * @param {string} eventId - UUID of the event
+   * @param {object} [tx] - Optional Prisma client or transaction
+   */
+  async createTeamInvitationNotification(inviteeUserId, teamName, eventTitle, inviterName, eventId, tx = prisma) {
+    return tx.notification.create({
+      data: {
+        userId: inviteeUserId,
+        eventId,
+        type: 'ANNOUNCEMENT',
+        title: 'Team Invitation',
+        message: `You have been invited by ${inviterName} to join team "${teamName}" for event "${eventTitle}".`,
+        isRead: false
+      }
+    });
+  }
+
+  /**
+   * Creates a single team-related notification for a user.
+   *
+   * @param {string} userId - Target user UUID
+   * @param {string} title - Notification title
+   * @param {string} message - Notification message body
+   * @param {string} eventId - Related event UUID
+   * @param {object} [tx] - Optional Prisma client or transaction
+   */
+  async createTeamNotification(userId, title, message, eventId, tx = prisma) {
+    return tx.notification.create({
+      data: {
+        userId,
+        eventId,
+        type: 'ANNOUNCEMENT',
+        title,
+        message,
+        isRead: false
+      }
+    });
+  }
+
+  /**
+   * Creates team-related notifications for multiple users.
+   *
+   * @param {Array<string>} userIds - Target user UUIDs
+   * @param {string} title - Notification title
+   * @param {string} message - Notification message body
+   * @param {string} eventId - Related event UUID
+   * @param {object} [tx] - Optional Prisma client or transaction
+   */
+  async createTeamManyNotifications(userIds, title, message, eventId, tx = prisma) {
+    if (!userIds || userIds.length === 0) return [];
+    const uniqueUserIds = [...new Set(userIds)];
+    const records = uniqueUserIds.map((userId) => ({
+      userId,
+      eventId,
+      type: 'ANNOUNCEMENT',
+      title,
+      message,
+      isRead: false
+    }));
+
+    await tx.notification.createMany({
+      data: records
+    });
+    return records;
+  }
 }
 
 module.exports = new NotificationService();

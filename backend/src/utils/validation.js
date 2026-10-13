@@ -95,7 +95,10 @@ const validateEventInput = (body) => {
     startTime,
     endTime,
     capacity,
-    registrationDeadline
+    registrationDeadline,
+    participationType,
+    minTeamSize,
+    maxTeamSize
   } = body;
 
   if (!title || typeof title !== 'string' || !title.trim()) {
@@ -176,6 +179,74 @@ const validateEventInput = (body) => {
     }
   }
 
+  // Participation Type & Team Size Validation
+  const validParticipationTypes = ['INDIVIDUAL', 'TEAM', 'BOTH'];
+  const effectiveParticipationType = participationType || 'INDIVIDUAL';
+
+  if (!validParticipationTypes.includes(effectiveParticipationType)) {
+    errors.push({
+      field: 'participationType',
+      message: `Invalid participationType. Must be one of: ${validParticipationTypes.join(', ')}`
+    });
+  } else {
+    let effectiveMin = minTeamSize !== undefined ? Number(minTeamSize) : 1;
+    let effectiveMax = maxTeamSize !== undefined ? Number(maxTeamSize) : 1;
+
+    if (participationType === 'TEAM' && minTeamSize === undefined) effectiveMin = 2;
+    if (participationType === 'TEAM' && maxTeamSize === undefined) effectiveMax = 2;
+    if (participationType === 'BOTH' && maxTeamSize === undefined) effectiveMax = 2;
+
+    if (minTeamSize !== undefined && (!Number.isInteger(Number(minTeamSize)) || Number(minTeamSize) < 1)) {
+      errors.push({ field: 'minTeamSize', message: 'minTeamSize must be a positive integer greater than 0' });
+    }
+    if (maxTeamSize !== undefined && (!Number.isInteger(Number(maxTeamSize)) || Number(maxTeamSize) < 1)) {
+      errors.push({ field: 'maxTeamSize', message: 'maxTeamSize must be a positive integer greater than 0' });
+    }
+
+    if (Number.isInteger(effectiveMin) && Number.isInteger(effectiveMax)) {
+      if (effectiveParticipationType === 'INDIVIDUAL') {
+        if (effectiveMin !== 1 || effectiveMax !== 1) {
+          errors.push({
+            field: 'participationType',
+            message: 'For INDIVIDUAL events, minTeamSize and maxTeamSize must both be 1'
+          });
+        }
+      } else if (effectiveParticipationType === 'TEAM') {
+        if (effectiveMin < 2) {
+          errors.push({
+            field: 'minTeamSize',
+            message: 'For TEAM events, minTeamSize must be at least 2'
+          });
+        }
+        if (effectiveMax < effectiveMin) {
+          errors.push({
+            field: 'maxTeamSize',
+            message: 'maxTeamSize must be at least minTeamSize'
+          });
+        }
+      } else if (effectiveParticipationType === 'BOTH') {
+        if (effectiveMin < 1) {
+          errors.push({
+            field: 'minTeamSize',
+            message: 'For BOTH events, minTeamSize must be at least 1'
+          });
+        }
+        if (effectiveMax < 2) {
+          errors.push({
+            field: 'maxTeamSize',
+            message: 'For BOTH events, maxTeamSize must be at least 2'
+          });
+        }
+        if (effectiveMax < effectiveMin) {
+          errors.push({
+            field: 'maxTeamSize',
+            message: 'maxTeamSize must be at least minTeamSize'
+          });
+        }
+      }
+    }
+  }
+
   return {
     isValid: errors.length === 0,
     errors
@@ -241,9 +312,52 @@ const validateFeedbackInput = (body = {}) => {
   };
 };
 
+/**
+ * Validates team creation payload.
+ *
+ * @param {object} body - Request body { name, inviteeEmails }
+ * @returns {object} { isValid: boolean, errors: Array }
+ */
+const validateTeamInput = (body = {}) => {
+  const errors = [];
+
+  if (!body || typeof body !== 'object') {
+    return {
+      isValid: false,
+      errors: [{ field: 'body', message: 'Request body must be a JSON object' }]
+    };
+  }
+
+  const { name, inviteeEmails } = body;
+
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    errors.push({ field: 'name', message: 'Team name is required' });
+  } else if (name.trim().length < 2 || name.trim().length > 50) {
+    errors.push({ field: 'name', message: 'Team name must be between 2 and 50 characters long' });
+  }
+
+  if (inviteeEmails !== undefined) {
+    if (!Array.isArray(inviteeEmails)) {
+      errors.push({ field: 'inviteeEmails', message: 'inviteeEmails must be an array of email strings' });
+    } else {
+      inviteeEmails.forEach((email, idx) => {
+        if (!email || typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+          errors.push({ field: `inviteeEmails[${idx}]`, message: `Invalid email address: ${email}` });
+        }
+      });
+    }
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors
+  };
+};
+
 module.exports = {
   validateLoginInput,
   validateCommunityInput,
   validateEventInput,
-  validateFeedbackInput
+  validateFeedbackInput,
+  validateTeamInput
 };
