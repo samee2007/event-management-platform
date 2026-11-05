@@ -6,7 +6,8 @@ const prisma = require('../config/prisma');
 const config = require('../config/env');
 const { hashPassword, comparePassword } = require('../utils/password');
 const { signAccessToken, verifyAccessToken } = require('../utils/jwt');
-const { validateLoginInput } = require('../utils/validation');
+const { validateLoginInput, validateForgotPasswordInput, validateResetPasswordInput } = require('../utils/validation');
+const emailService = require('../services/email.service');
 
 /**
  * PHASE 2: AUTHENTICATION + ROLE-BASED ACCESS CONTROL (RBAC) TEST SUITE
@@ -157,8 +158,18 @@ async function runTests() {
     }
   ];
 
-  // Intercept prisma.user.findUnique for predictable test execution
+  // Intercept prisma and emailService for predictable test execution
   const originalFindUnique = prisma.user.findUnique;
+  const originalFindFirst = prisma.user.findFirst;
+  const originalUpdate = prisma.user.update;
+  const originalSendEmail = emailService.sendPasswordResetEmail;
+
+  const dispatchedEmails = [];
+  emailService.sendPasswordResetEmail = async (params) => {
+    dispatchedEmails.push(params);
+    return { success: true, messageId: 'test-email-msg-id-123' };
+  };
+
   prisma.user.findUnique = async ({ where }) => {
     if (where.email) {
       return mockUsers.find((u) => u.email.toLowerCase() === where.email.toLowerCase()) || null;
@@ -167,6 +178,26 @@ async function runTests() {
       return mockUsers.find((u) => u.id === where.id) || null;
     }
     return null;
+  };
+
+  prisma.user.findFirst = async ({ where }) => {
+    if (where.resetPasswordToken) {
+      return mockUsers.find((u) => {
+        if (u.resetPasswordToken !== where.resetPasswordToken) return false;
+        if (where.resetPasswordExpires?.gt) {
+          return u.resetPasswordExpires && u.resetPasswordExpires > where.resetPasswordExpires.gt;
+        }
+        return true;
+      }) || null;
+    }
+    return null;
+  };
+
+  prisma.user.update = async ({ where, data }) => {
+    const user = mockUsers.find((u) => u.id === where.id);
+    if (!user) throw new Error('User not found');
+    Object.assign(user, data);
+    return user;
   };
 
   // Start test server on ephemeral port
@@ -512,8 +543,351 @@ async function runTests() {
     recordFail('Scenario 15: Health check endpoints', err);
   }
 
+  // ---------------------------------------------------------------------------
+  // 4. FORGOT & RESET PASSWORD VERIFICATION SCENARIOS
+  // ---------------------------------------------------------------------------
+  console.log('\n--- 4. Executing Forgot & Reset Password Verification Scenarios ---');
+
+  let studentResetToken = '';
+
+  // Scenario 16: Existing Account Reset Request
+  try {
+    dispatchedEmails.length = 0;
+    const res = await fetch(`${baseUrl}/api/v1/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'student@college.edu' })
+    });
+    const body = await res.json();
+
+    assert.strictEqual(res.status, 200, 'Existing account forgot-password must return 200');
+    assert.strictEqual(body.success, true);
+    assert(body.message, 'Must return a confirmation message');
+    assert.strictEqual(body.token, undefined, 'Must NEVER return raw reset token in response');
+    assert.strictEqual(body.data, undefined, 'Must NEVER return user or token data in response');
+
+    const studentUser = mockUsers.find((u) => u.email === 'student@college.edu');
+    assert(studentUser.resetPasswordToken, 'Stored reset token hash must exist on user');
+    assert.strictEqual(studentUser.resetPasswordToken.length, 64, 'Stored token must be a 64-char hex SHA-256 hash');
+    assert(studentUser.resetPasswordExpires instanceof Date, 'Token expiry must be a Date');
+    assert(studentUser.resetPasswordExpires > new Date(), 'Token expiry must be in the future');
+
+    assert.strictEqual(dispatchedEmails.length, 1, 'Exactly one password reset email must be dispatched');
+    assert.strictEqual(dispatchedEmails[0].to, 'student@college.edu');
+    assert(dispatchedEmails[0].resetUrl.includes('resetToken='), 'Email must contain resetUrl with resetToken parameter');
+
+    // Extract raw token from resetUrl for subsequent tests
+    const resetUrlObj = new URL(dispatchedEmails[0].resetUrl);
+    studentResetToken = resetUrlObj.searchParams.get('resetToken');
+    assert(studentResetToken && studentResetToken.length === 64, 'Extracted raw token must be 64-char hex string');
+
+    recordPass('Scenario 16: Existing account reset request generates generic response and dispatches email');
+  } catch (err) {
+    recordFail('Scenario 16: Existing account reset request', err);
+  }
+
+  // Scenario 17: Unknown Email Returns Same Generic Response
+  try {
+    const emailCountBefore = dispatchedEmails.length;
+    const res = await fetch(`${baseUrl}/api/v1/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'unknown_ghost_account@college.edu' })
+    });
+    const body = await res.json();
+
+    assert.strictEqual(res.status, 200, 'Non-existent account forgot-password must return 200');
+    assert.strictEqual(body.success, true);
+    assert.strictEqual(
+      body.message,
+      'If an account exists with that email, a password reset link has been sent.',
+      'Must return identical generic response to prevent account enumeration'
+    );
+    assert.strictEqual(dispatchedEmails.length, emailCountBefore, 'No email must be dispatched for non-existent account');
+    recordPass('Scenario 17: Unknown email returns identical generic response without dispatching email');
+  } catch (err) {
+    recordFail('Scenario 17: Unknown email returns same generic response', err);
+  }
+
+  // Scenario 18: Reset Password with Invalid Token
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: 'invalid_token_12345678901234567890123456789012',
+        newPassword: 'BrandNewPass123!'
+      })
+    });
+    const body = await res.json();
+
+    assert.strictEqual(res.status, 400, 'Invalid reset token must return HTTP 400');
+    assert.strictEqual(body.success, false);
+    assert.strictEqual(body.error.code, 'INVALID_OR_EXPIRED_TOKEN');
+    recordPass('Scenario 18: Invalid reset token rejected with 400 INVALID_OR_EXPIRED_TOKEN');
+  } catch (err) {
+    recordFail('Scenario 18: Reset password with invalid token', err);
+  }
+
+  // Scenario 19: Reset Password with Expired Token
+  try {
+    const studentUser = mockUsers.find((u) => u.email === 'student@college.edu');
+    const originalExpiry = studentUser.resetPasswordExpires;
+    studentUser.resetPasswordExpires = new Date(Date.now() - 60000); // 1 minute in the past
+
+    const res = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: studentResetToken,
+        newPassword: 'BrandNewPass123!'
+      })
+    });
+    const body = await res.json();
+
+    assert.strictEqual(res.status, 400, 'Expired reset token must return HTTP 400');
+    assert.strictEqual(body.success, false);
+    assert.strictEqual(body.error.code, 'INVALID_OR_EXPIRED_TOKEN');
+
+    // Restore valid expiry for subsequent tests
+    studentUser.resetPasswordExpires = originalExpiry;
+    recordPass('Scenario 19: Expired reset token rejected with 400 INVALID_OR_EXPIRED_TOKEN');
+  } catch (err) {
+    recordFail('Scenario 19: Reset password with expired token', err);
+  }
+
+  // Scenario 20: Successful Password Update
+  const brandNewPassword = 'BrandNewSecurePass456!';
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: studentResetToken,
+        newPassword: brandNewPassword
+      })
+    });
+    const body = await res.json();
+
+    assert.strictEqual(res.status, 200, 'Successful password reset must return HTTP 200');
+    assert.strictEqual(body.success, true);
+    assert(body.message, 'Response must include success message');
+
+    const studentUser = mockUsers.find((u) => u.email === 'student@college.edu');
+    assert.strictEqual(studentUser.resetPasswordToken, null, 'Reset token hash must be cleared upon success');
+    assert.strictEqual(studentUser.resetPasswordExpires, null, 'Reset token expiry must be cleared upon success');
+
+    const passMatches = await comparePassword(brandNewPassword, studentUser.passwordHash);
+    assert.strictEqual(passMatches, true, 'User passwordHash in database must match new password');
+
+    recordPass('Scenario 20: Successful password update changes password and clears reset token');
+  } catch (err) {
+    recordFail('Scenario 20: Successful password update', err);
+  }
+
+  // Scenario 21: Token Invalidation and Single-Use / Reuse Rejection
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: studentResetToken,
+        newPassword: 'AnotherPassword789!'
+      })
+    });
+    const body = await res.json();
+
+    assert.strictEqual(res.status, 400, 'Reusing an already-consumed token must return HTTP 400');
+    assert.strictEqual(body.success, false);
+    assert.strictEqual(body.error.code, 'INVALID_OR_EXPIRED_TOKEN');
+    recordPass('Scenario 21: Token invalidation and single-use enforcement rejects reuse');
+  } catch (err) {
+    recordFail('Scenario 21: Token invalidation and reuse rejection', err);
+  }
+
+  // Scenario 22: Login Succeeds with New Password and Fails with Old Password
+  try {
+    // Old password fails
+    const oldLoginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'student@college.edu', password: testPassword })
+    });
+    const oldBody = await oldLoginRes.json();
+    assert.strictEqual(oldLoginRes.status, 401, 'Old password must be rejected with 401');
+    assert.strictEqual(oldBody.error.code, 'INVALID_CREDENTIALS');
+
+    // New password succeeds
+    const newLoginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'student@college.edu', password: brandNewPassword })
+    });
+    const newBody = await newLoginRes.json();
+    assert.strictEqual(newLoginRes.status, 200, 'New password must succeed with 200');
+    assert.strictEqual(newBody.success, true);
+    assert(newBody.data.accessToken, 'Access token must be returned for new credentials');
+    recordPass('Scenario 22: Login succeeds with new password and fails with old password');
+  } catch (err) {
+    recordFail('Scenario 22: Login with new and old password', err);
+  }
+
+  // Scenario 23: Input Validation for Forgot and Reset Password
+  try {
+    // Bad email in forgot password
+    const res1 = await fetch(`${baseUrl}/api/v1/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'not-an-email' })
+    });
+    const body1 = await res1.json();
+    assert.strictEqual(res1.status, 400);
+    assert.strictEqual(body1.error.code, 'VALIDATION_ERROR');
+
+    // Short password in reset password
+    const res2 = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: '1234567890123456', newPassword: '123' })
+    });
+    const body2 = await res2.json();
+    assert.strictEqual(res2.status, 400);
+    assert.strictEqual(body2.error.code, 'VALIDATION_ERROR');
+
+    // Missing token in reset password
+    const res3 = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: '', newPassword: 'ValidPassword123!' })
+    });
+    const body3 = await res3.json();
+    assert.strictEqual(res3.status, 400);
+    assert.strictEqual(body3.error.code, 'VALIDATION_ERROR');
+
+    recordPass('Scenario 23: Input validation rules enforced on forgot and reset password endpoints');
+  } catch (err) {
+    recordFail('Scenario 23: Input validation for forgot and reset password', err);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. GLOBAL ERROR HANDLING & SAFE RESPONSE PARSING
+  // ---------------------------------------------------------------------------
+  console.log('\n--- 5. Global Error Handling & Safe Response Parsing ---');
+
+  // Scenario 24: Malformed raw JSON payload returns 400 INVALID_JSON_PAYLOAD without stack trace
+  try {
+    const rawRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"email": "broken-json-no-closing-brace'
+    });
+    const rawBody = await rawRes.json();
+    assert.strictEqual(rawRes.status, 400, 'Malformed JSON must return 400');
+    assert.strictEqual(rawBody.success, false, 'Must have success: false');
+    assert.strictEqual(rawBody.error.code, 'INVALID_JSON_PAYLOAD');
+    assert(!rawBody.stack, 'Must not expose stack traces');
+    assert(!rawBody.error.stack, 'Must not expose stack traces in error object');
+    recordPass('Scenario 24: Malformed JSON payload safely caught by error middleware (400 INVALID_JSON_PAYLOAD)');
+  } catch (err) {
+    recordFail('Scenario 24: Malformed JSON payload handling', err);
+  }
+
+  // Scenario 25: Unmatched endpoint returns standardized 404 ROUTE_NOT_FOUND
+  try {
+    const notFoundRes = await fetch(`${baseUrl}/api/v1/non-existent-endpoint`, {
+      method: 'GET'
+    });
+    const notFoundBody = await notFoundRes.json();
+    assert.strictEqual(notFoundRes.status, 404, 'Non-existent route must return 404');
+    assert.strictEqual(notFoundBody.success, false);
+    assert.strictEqual(notFoundBody.error.code, 'ROUTE_NOT_FOUND');
+    assert(!notFoundBody.stack, 'Must not expose stack traces');
+    recordPass('Scenario 25: Unmatched route returns standardized 404 ROUTE_NOT_FOUND');
+  } catch (err) {
+    recordFail('Scenario 25: Unmatched route handling', err);
+  }
+
+  // Scenario 26: Safe response parser simulation handles empty response without JSON syntax error
+  try {
+    async function safeParseJsonResponse(res) {
+      if (!res) return { data: null, rawText: '' };
+      try {
+        const rawText = await res.text();
+        if (!rawText || !rawText.trim()) return { data: null, rawText: '' };
+        try {
+          return { data: JSON.parse(rawText), rawText };
+        } catch {
+          return { data: null, rawText };
+        }
+      } catch {
+        return { data: null, rawText: '' };
+      }
+    }
+
+    const mockEmptyResponse = {
+      status: 504,
+      ok: false,
+      text: async () => ''
+    };
+    const parsedEmpty = await safeParseJsonResponse(mockEmptyResponse);
+    assert.strictEqual(parsedEmpty.data, null);
+    assert.strictEqual(parsedEmpty.rawText, '');
+    recordPass('Scenario 26: Safe response parser handles empty body without throwing "Unexpected end of JSON input"');
+  } catch (err) {
+    recordFail('Scenario 26: Safe response parser for empty body', err);
+  }
+
+  // Scenario 27: Safe response parser simulation handles HTML / non-JSON and resolves user-friendly error
+  try {
+    async function safeParseJsonResponse(res) {
+      if (!res) return { data: null, rawText: '' };
+      try {
+        const rawText = await res.text();
+        if (!rawText || !rawText.trim()) return { data: null, rawText: '' };
+        try {
+          return { data: JSON.parse(rawText), rawText };
+        } catch {
+          return { data: null, rawText };
+        }
+      } catch {
+        return { data: null, rawText: '' };
+      }
+    }
+
+    function resolveErrorMessage(res, data, defaultMsg = 'Request failed') {
+      if (data?.error?.message) return data.error.message;
+      if (data?.message) return data.message;
+      if (!res) return 'Unable to reach the server. Please check your network connection.';
+      if (res.status === 401) return 'Invalid email or password.';
+      if (res.status === 403) return 'Access denied. You do not have permission to perform this action.';
+      if (res.status === 404) return 'The requested resource or endpoint was not found.';
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        return 'The service is temporarily unavailable or offline. Please try again shortly.';
+      }
+      if (res.status >= 500) return 'An unexpected server error occurred. Please try again later.';
+      return `${defaultMsg} (HTTP ${res.status}).`;
+    }
+
+    const mockHtmlResponse = {
+      status: 502,
+      ok: false,
+      text: async () => '<html><body>502 Bad Gateway</body></html>'
+    };
+    const parsedHtml = await safeParseJsonResponse(mockHtmlResponse);
+    assert.strictEqual(parsedHtml.data, null);
+    assert(parsedHtml.rawText.includes('502 Bad Gateway'));
+    const resolvedMsg = resolveErrorMessage(mockHtmlResponse, parsedHtml.data);
+    assert.strictEqual(resolvedMsg, 'The service is temporarily unavailable or offline. Please try again shortly.');
+    recordPass('Scenario 27: Safe response parser handles HTML / non-JSON responses and resolves user-friendly message');
+  } catch (err) {
+    recordFail('Scenario 27: Safe response parser for HTML/non-JSON', err);
+  }
+
   // Cleanup
   prisma.user.findUnique = originalFindUnique;
+  prisma.user.findFirst = originalFindFirst;
+  prisma.user.update = originalUpdate;
+  emailService.sendPasswordResetEmail = originalSendEmail;
   await new Promise((resolve) => server.close(resolve));
 
   console.log('\n================================================================');

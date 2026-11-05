@@ -3,12 +3,118 @@ import React, { useState, useEffect } from 'react';
 // API Base URL
 const API_BASE = '/api/v1';
 
-export default function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('token') || '');
-  const [user, setUser] = useState(() => {
+/**
+ * Generates a standard Google Calendar Web Intent URL from event data.
+ * Formats dates in UTC (YYYYMMDDTHHmmssZ) and URL-encodes all parameters.
+ */
+function getGoogleCalendarUrl(event) {
+  if (!event || !event.startTime) return '#';
+  try {
+    const startDate = new Date(event.startTime);
+    if (isNaN(startDate.getTime())) return '#';
+    let endDate = event.endTime ? new Date(event.endTime) : null;
+    if (!endDate || isNaN(endDate.getTime()) || endDate <= startDate) {
+      endDate = new Date(startDate.getTime() + 60 * 60 * 1000); // 1-hour fallback
+    }
+    const formatGCalDate = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const dates = `${formatGCalDate(startDate)}/${formatGCalDate(endDate)}`;
+    const title = event.title || 'Campus Event';
+    const details = [
+      event.description || '',
+      event.community?.name ? `Organized by: ${event.community.name}` : '',
+      event.category ? `Category: ${event.category}` : ''
+    ].filter(Boolean).join('\n\n');
+    const location = event.venue || '';
+
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${dates}&details=${encodeURIComponent(details)}&location=${encodeURIComponent(location)}`;
+  } catch {
+    return '#';
+  }
+}
+
+/**
+ * Safely parses response body as JSON without throwing SyntaxError on empty,
+ * malformed, or non-JSON (e.g. HTML or gateway error) payloads.
+ *
+ * @param {Response} res - Native Fetch Response object
+ * @returns {Promise<{ data: object|null, rawText: string }>}
+ */
+async function safeParseJsonResponse(res) {
+  if (!res) {
+    return { data: null, rawText: '' };
+  }
+  try {
+    const rawText = await res.text();
+    if (!rawText || !rawText.trim()) {
+      return { data: null, rawText: '' };
+    }
     try {
-      return JSON.parse(localStorage.getItem('user')) || null;
+      const data = JSON.parse(rawText);
+      return { data, rawText };
     } catch {
+      return { data: null, rawText };
+    }
+  } catch {
+    return { data: null, rawText: '' };
+  }
+}
+
+/**
+ * Resolves a human-readable, user-friendly error message from an unsuccessful HTTP response.
+ *
+ * @param {Response|null} res - Fetch Response object
+ * @param {object|null} data - Parsed response JSON (if available)
+ * @param {string} defaultMessage - Action-specific fallback message
+ * @returns {string} User-facing error message
+ */
+function resolveErrorMessage(res, data, defaultMessage = 'Request failed') {
+  if (data?.error?.message) {
+    return data.error.message;
+  }
+  if (data?.message) {
+    return data.message;
+  }
+  if (!res) {
+    return 'Unable to reach the server. Please check your network connection or ensure the backend is running.';
+  }
+  if (res.status === 401) {
+    return 'Invalid email or password.';
+  }
+  if (res.status === 403) {
+    return 'Access denied. You do not have permission to perform this action.';
+  }
+  if (res.status === 404) {
+    return 'The requested resource or endpoint was not found.';
+  }
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    return 'The service is temporarily unavailable or offline. Please try again shortly.';
+  }
+  if (res.status >= 500) {
+    return 'An unexpected server error occurred. Please try again later.';
+  }
+  return `${defaultMessage} (HTTP ${res.status}).`;
+}
+
+export default function App() {
+  const [token, setToken] = useState(() => {
+    const savedToken = localStorage.getItem('token');
+    const savedUser = localStorage.getItem('user');
+    if (!savedToken || !savedUser) {
+      if (savedToken && !savedUser) localStorage.removeItem('token');
+      if (!savedToken && savedUser) localStorage.removeItem('user');
+      return '';
+    }
+    return savedToken;
+  });
+  const [user, setUser] = useState(() => {
+    const savedToken = localStorage.getItem('token');
+    const savedUser = localStorage.getItem('user');
+    if (!savedToken || !savedUser) return null;
+    try {
+      return JSON.parse(savedUser) || null;
+    } catch {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
       return null;
     }
   });
@@ -18,6 +124,35 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
+
+  // Auth view mode: 'LOGIN' | 'FORGOT_PASSWORD' | 'RESET_PASSWORD'
+  const [authView, setAuthView] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('resetToken') || params.get('token') ? 'RESET_PASSWORD' : 'LOGIN';
+    } catch {
+      return 'LOGIN';
+    }
+  });
+
+  // Forgot password state
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotSuccessMessage, setForgotSuccessMessage] = useState('');
+
+  // Reset password state
+  const [resetToken, setResetToken] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('resetToken') || params.get('token') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetSuccessMessage, setResetSuccessMessage] = useState('');
 
   // Common UI message state
   const [alert, setAlert] = useState(null); // { type: 'success' | 'error', message: string }
@@ -109,29 +244,105 @@ export default function App() {
     }
   }, [alert]);
 
+  // Clear authenticated user session and all in-memory domain state
+  const clearAuthenticatedState = () => {
+    setToken('');
+    setUser(null);
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+
+    // Invalidate and clear all in-memory domain state to prevent state leakage between sessions
+    setMyRegistrations([]);
+    setMyTeams([]);
+    setMyInvitations([]);
+    setMyCertificates([]);
+    setMyFeedbacks([]);
+    setNotifications([]);
+    setShowNotifications(false);
+    setCoordinatedEvents([]);
+    setPublishedEvents([]);
+    setStudentCommunities([]);
+    setSelectedEventForDetail(null);
+    setTeamModal(null);
+    setPendingEvents([]);
+    setAdminPublishedEvents([]);
+    setAllCommunities([]);
+    setMyCommunity(null);
+    setCommunityEvents([]);
+    setEventTeamsModal(null);
+    setRosterModalData(null);
+    setFeedbackModalData(null);
+    setFeedbackSummaryModalData(null);
+    setFeedbackViewModalData(null);
+  };
+
+  // Safe handler when token expiration is confirmed by the backend
+  const handleSessionExpired = (expiredToken) => {
+    // Check if the current session token still matches the token that expired.
+    // If a newer session has already started, do not overwrite or clear it.
+    const currentToken = localStorage.getItem('token');
+    if (currentToken && expiredToken && currentToken !== expiredToken) {
+      return;
+    }
+
+    clearAuthenticatedState();
+    setAlert({
+      type: 'error',
+      message: 'Your session has expired. Please log in again.'
+    });
+  };
+
   // Auth fetch helper
   const authFetch = async (endpoint, options = {}) => {
+    const requestToken = token;
     const headers = {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
       ...(options.headers || {})
     };
 
-    const res = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      headers
-    });
+    let res;
+    try {
+      res = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers
+      });
+    } catch (netErr) {
+      const err = new Error('Unable to connect to the server. Please check your network connection or ensure the backend is running.');
+      err.code = 'NETWORK_ERROR';
+      throw err;
+    }
 
-    const data = await res.json().catch(() => ({}));
+    const { data } = await safeParseJsonResponse(res);
     if (!res.ok) {
-      const errorMsg = data?.error?.message || `Request failed with status ${res.status}`;
+      // Safely detect token expiration vs unrelated errors (e.g., 403, 404, 500, network issues)
+      const isTokenExpired = res.status === 401 && (
+        data?.error?.code === 'TOKEN_EXPIRED' ||
+        (typeof data?.error?.message === 'string' && data.error.message.toLowerCase().includes('token has expired'))
+      );
+
+      if (isTokenExpired) {
+        handleSessionExpired(requestToken);
+      }
+
+      const errorMsg = resolveErrorMessage(res, data, `Request failed with status ${res.status}`);
       const err = new Error(errorMsg);
-      err.code = data?.error?.code;
+      err.code = data?.error?.code || `HTTP_${res.status}`;
       err.status = res.status;
       err.data = data;
       throw err;
     }
-    return data;
+
+    // Protect against race conditions:
+    // If the active session token changed while this request was in flight, discard the stale response
+    const currentToken = localStorage.getItem('token');
+    if (requestToken && currentToken && requestToken !== currentToken) {
+      const err = new Error('Stale response from superseded session discarded.');
+      err.code = 'SESSION_SUPERSEDED';
+      throw err;
+    }
+
+    return data || {};
   };
 
   // Sync token & user to localStorage
@@ -144,10 +355,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    setToken('');
-    setUser(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    clearAuthenticatedState();
     setAlert({ type: 'success', message: 'Logged out successfully.' });
   };
 
@@ -156,21 +364,197 @@ export default function App() {
     e.preventDefault();
     setLoginLoading(true);
     setAlert(null);
-    try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error?.message || 'Login failed');
+
+    // Read form values directly to support browser autofill where React onChange hasn't fired yet
+    let submittedEmail = email;
+    let submittedPassword = password;
+
+    const form = e.currentTarget;
+    if (form) {
+      try {
+        const formData = new FormData(form);
+        const formEmail = formData.get('email');
+        const formPassword = formData.get('password');
+        if (typeof formEmail === 'string' && formEmail.trim()) {
+          submittedEmail = formEmail.trim();
+        }
+        if (typeof formPassword === 'string' && formPassword) {
+          submittedPassword = formPassword;
+        }
+      } catch {
+        // Fallback if FormData is unsupported in the current environment
       }
+
+      // Secondary DOM property fallback (elements or querySelector)
+      if (!submittedEmail || !submittedEmail.trim()) {
+        const emailEl = form.elements?.email || form.querySelector?.('#emailInput');
+        if (emailEl?.value?.trim()) {
+          submittedEmail = emailEl.value.trim();
+        }
+      }
+      if (!submittedPassword) {
+        const pwdEl = form.elements?.password || form.querySelector?.('#passwordInput');
+        if (pwdEl?.value) {
+          submittedPassword = pwdEl.value;
+        }
+      }
+    }
+
+    // Synchronize React state if values came from DOM autofill
+    if (submittedEmail && submittedEmail !== email) {
+      setEmail(submittedEmail);
+    }
+    if (submittedPassword && submittedPassword !== password) {
+      setPassword(submittedPassword);
+    }
+
+    try {
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: submittedEmail, password: submittedPassword })
+        });
+      } catch (netErr) {
+        throw new Error('Unable to connect to the server. Please check your network connection or ensure the backend is running.');
+      }
+
+      const { data } = await safeParseJsonResponse(res);
+
+      if (!res.ok) {
+        const errorMsg = resolveErrorMessage(res, data, 'Login failed');
+        throw new Error(errorMsg);
+      }
+
+      if (!data || !data.data?.accessToken || !data.data?.user) {
+        throw new Error('Unexpected response format received from authentication server.');
+      }
+
       handleLoginSuccess(data.data.accessToken, data.data.user);
     } catch (err) {
       setAlert({ type: 'error', message: err.message });
     } finally {
       setLoginLoading(false);
+    }
+  };
+
+  // Watch URL query parameter for password reset token
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tokenFromUrl = params.get('resetToken') || params.get('token');
+      if (tokenFromUrl && !user) {
+        setResetToken(tokenFromUrl);
+        setAuthView('RESET_PASSWORD');
+      }
+    } catch {
+      // ignore
+    }
+  }, [user]);
+
+  // Forgot Password handler
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    setForgotLoading(true);
+    setAlert(null);
+    setForgotSuccessMessage('');
+    try {
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/auth/forgot-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: forgotEmail.trim() })
+        });
+      } catch (netErr) {
+        throw new Error('Unable to connect to the server. Please check your network connection or ensure the backend is running.');
+      }
+
+      const { data } = await safeParseJsonResponse(res);
+
+      if (!res.ok) {
+        const errorMsg = resolveErrorMessage(res, data, 'Failed to submit password reset request');
+        throw new Error(errorMsg);
+      }
+
+      const successMsg = data?.message || 'If an account exists with that email, a password reset link has been sent.';
+      setForgotSuccessMessage(successMsg);
+      setAlert({ type: 'success', message: successMsg });
+    } catch (err) {
+      setAlert({ type: 'error', message: err.message });
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  // Reset Password handler
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setAlert(null);
+    setResetSuccessMessage('');
+
+    if (!resetToken.trim()) {
+      setAlert({ type: 'error', message: 'A valid password reset token is required.' });
+      return;
+    }
+
+    if (resetNewPassword.length < 6) {
+      setAlert({ type: 'error', message: 'New password must be at least 6 characters long.' });
+      return;
+    }
+
+    if (resetNewPassword !== resetConfirmPassword) {
+      setAlert({ type: 'error', message: 'New password and confirmation do not match.' });
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/auth/reset-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: resetToken.trim(),
+            newPassword: resetNewPassword
+          })
+        });
+      } catch (netErr) {
+        throw new Error('Unable to connect to the server. Please check your network connection or ensure the backend is running.');
+      }
+
+      const { data } = await safeParseJsonResponse(res);
+
+      if (!res.ok) {
+        const errorMsg = resolveErrorMessage(res, data, 'Password reset failed');
+        throw new Error(errorMsg);
+      }
+
+      const successMsg = data?.message || 'Password has been reset successfully. You can now log in with your new password.';
+      setResetSuccessMessage(successMsg);
+      setAlert({ type: 'success', message: successMsg });
+
+      // Cleanly remove resetToken from browser URL
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('resetToken');
+        url.searchParams.delete('token');
+        window.history.replaceState({}, document.title, url.pathname + (url.search ? url.search : ''));
+      } catch {
+        // ignore
+      }
+
+      // Clear password fields and switch back to login view
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetToken('');
+      setAuthView('LOGIN');
+    } catch (err) {
+      setAlert({ type: 'error', message: err.message });
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -214,6 +598,7 @@ export default function App() {
       const res = await authFetch('/events/my-coordinated-events');
       setCoordinatedEvents(res.data || []);
     } catch (err) {
+      if (err.code === 'SESSION_SUPERSEDED' || err.code === 'TOKEN_EXPIRED') return;
       console.error('Coordinated events load error:', err.message);
       setCoordinatedEvents([]);
     }
@@ -228,6 +613,7 @@ export default function App() {
       const eventsRes = await authFetch('/events/my-community');
       setCommunityEvents(eventsRes.data);
     } catch (err) {
+      if (err.code === 'SESSION_SUPERSEDED' || err.code === 'TOKEN_EXPIRED') return;
       setAlert({ type: 'error', message: `Head Data Error: ${err.message}` });
     }
   };
@@ -244,6 +630,7 @@ export default function App() {
       const publishedRes = await authFetch('/events/published');
       setAdminPublishedEvents(publishedRes.data);
     } catch (err) {
+      if (err.code === 'SESSION_SUPERSEDED' || err.code === 'TOKEN_EXPIRED') return;
       setAlert({ type: 'error', message: `Admin Data Error: ${err.message}` });
     }
   };
@@ -266,6 +653,7 @@ export default function App() {
       loadNotifications();
       loadStudentTeamsAndInvitations();
     } catch (err) {
+      if (err.code === 'SESSION_SUPERSEDED' || err.code === 'TOKEN_EXPIRED') return;
       setAlert({ type: 'error', message: `Student Data Error: ${err.message}` });
     }
   };
@@ -335,6 +723,7 @@ export default function App() {
       const certRes = await authFetch('/certificates/my-certificates');
       setMyCertificates(certRes.data || []);
     } catch (err) {
+      if (err.code === 'SESSION_SUPERSEDED' || err.code === 'TOKEN_EXPIRED') return;
       setAlert({ type: 'error', message: `Certificates Error: ${err.message}` });
     } finally {
       setCertificatesLoading(false);
@@ -443,14 +832,24 @@ export default function App() {
   // Download / View Certificate
   const handleDownloadCertificate = async (certificateId, certNumber, disposition = 'attachment') => {
     try {
-      const res = await fetch(`${API_BASE}/certificates/${certificateId}/download?disposition=${disposition}`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/certificates/${certificateId}/download?disposition=${disposition}`, {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        });
+      } catch (netErr) {
+        throw new Error('Unable to connect to the server. Please check your network connection or ensure the backend is running.');
+      }
+
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data?.error?.message || 'Certificate download failed');
+        const { data } = await safeParseJsonResponse(res);
+        if (res.status === 401 && (data?.error?.code === 'TOKEN_EXPIRED' || (typeof data?.error?.message === 'string' && data.error.message.toLowerCase().includes('token has expired')))) {
+          handleSessionExpired(token);
+          return;
+        }
+        throw new Error(data?.error?.message || resolveErrorMessage(res, data, 'Certificate download failed'));
       }
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -594,6 +993,20 @@ export default function App() {
     const code = teamFormData.joinCode.trim().toUpperCase();
     if (!code || code.length !== 6) {
       setAlert({ type: 'error', message: 'Please enter a valid 6-character team join code.' });
+      return;
+    }
+
+    const existingMyTeam = myTeams.find(
+      (t) => t.code && t.code.trim().toUpperCase() === code
+    );
+    if (existingMyTeam) {
+      const isLeader = existingMyTeam.leaderId === user?.id || existingMyTeam.members?.some((m) => m.userId === user?.id && m.role === 'LEADER');
+      setAlert({
+        type: 'error',
+        message: isLeader
+          ? 'You are the leader of this team and cannot join your own team again.'
+          : 'You are already an active member of this team.'
+      });
       return;
     }
 
@@ -1150,92 +1563,256 @@ export default function App() {
               </p>
             </div>
 
-            <div className="card" style={{ padding: '2rem', boxShadow: 'var(--shadow-md)' }}>
-              <div className="card-header" style={{ marginBottom: '1.25rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.85rem' }}>
-                <div>
-                  <h2 className="card-title" style={{ fontSize: '1.25rem' }}>Sign In to Your Account</h2>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Choose your assigned portal to continue</span>
+            {authView === 'LOGIN' && (
+              <div className="card" style={{ padding: '2rem', boxShadow: 'var(--shadow-md)' }}>
+                <div className="card-header" style={{ marginBottom: '1.25rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.85rem' }}>
+                  <div>
+                    <h2 className="card-title" style={{ fontSize: '1.25rem' }}>Sign In to Your Account</h2>
+                    <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Choose your assigned portal to continue</span>
+                  </div>
                 </div>
+
+                {/* Role-Specific Portal Tabs */}
+                <div className="login-tabs">
+                  <button
+                    type="button"
+                    className={`login-tab ${loginRoleTab === 'STUDENT' ? 'active' : ''}`}
+                    onClick={() => quickFillCredentials('STUDENT')}
+                  >
+                    🎓 Student
+                  </button>
+                  <button
+                    type="button"
+                    className={`login-tab ${loginRoleTab === 'COMMUNITY_HEAD' ? 'active' : ''}`}
+                    onClick={() => quickFillCredentials('COMMUNITY_HEAD')}
+                  >
+                    🏛️ Society Head
+                  </button>
+                  <button
+                    type="button"
+                    className={`login-tab ${loginRoleTab === 'ADMIN' ? 'active' : ''}`}
+                    onClick={() => quickFillCredentials('ADMIN')}
+                  >
+                    🛡️ Admin
+                  </button>
+                </div>
+
+                {/* Review MVP 1-Click Fill Helper */}
+                <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', border: '1px solid var(--color-border)' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.785rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
+                    Demo Accounts (1-Click Fill):
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('STUDENT')}>
+                      Student (Rahul)
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('COMMUNITY_HEAD')}>
+                      Head (Coding)
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('ADMIN')}>
+                      Admin
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('COORDINATOR')}>
+                      Coordinator (Student)
+                    </button>
+                  </div>
+                </div>
+
+                <form onSubmit={handleLogin}>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="emailInput">Institutional Email Address</label>
+                    <input
+                      id="emailInput"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      className="form-input"
+                      placeholder="student@college.edu"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label className="form-label" htmlFor="passwordInput" style={{ marginBottom: 0 }}>Account Password</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthView('FORGOT_PASSWORD');
+                          const emailInput = document.getElementById('emailInput');
+                          const effectiveForgotEmail = email.trim() || emailInput?.value?.trim() || '';
+                          setForgotEmail(effectiveForgotEmail);
+                          setAlert(null);
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: '0.825rem',
+                          color: 'var(--color-primary)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          textDecoration: 'underline'
+                        }}
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                    <input
+                      id="passwordInput"
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      className="form-input"
+                      placeholder="••••••••"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      style={{ marginTop: '0.4rem' }}
+                    />
+                  </div>
+
+                  <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={loginLoading}>
+                    {loginLoading ? 'Authenticating...' : `Enter ${loginRoleTab === 'COMMUNITY_HEAD' ? 'Society Head' : loginRoleTab === 'ADMIN' ? 'Admin' : 'Student'} Portal →`}
+                  </button>
+                </form>
               </div>
+            )}
 
-              {/* Role-Specific Portal Tabs */}
-              <div className="login-tabs">
-                <button
-                  type="button"
-                  className={`login-tab ${loginRoleTab === 'STUDENT' ? 'active' : ''}`}
-                  onClick={() => quickFillCredentials('STUDENT')}
-                >
-                  🎓 Student
-                </button>
-                <button
-                  type="button"
-                  className={`login-tab ${loginRoleTab === 'COMMUNITY_HEAD' ? 'active' : ''}`}
-                  onClick={() => quickFillCredentials('COMMUNITY_HEAD')}
-                >
-                  🏛️ Society Head
-                </button>
-                <button
-                  type="button"
-                  className={`login-tab ${loginRoleTab === 'ADMIN' ? 'active' : ''}`}
-                  onClick={() => quickFillCredentials('ADMIN')}
-                >
-                  🛡️ Admin
-                </button>
+            {authView === 'FORGOT_PASSWORD' && (
+              <div className="card" style={{ padding: '2rem', boxShadow: 'var(--shadow-md)' }}>
+                <div className="card-header" style={{ marginBottom: '1.25rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.85rem' }}>
+                  <div>
+                    <h2 className="card-title" style={{ fontSize: '1.25rem' }}>Reset Your Password</h2>
+                    <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                      Enter your email to receive a secure, single-use password reset link.
+                    </span>
+                  </div>
+                </div>
+
+                {forgotSuccessMessage ? (
+                  <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '1rem', marginBottom: '1.5rem' }}>
+                    <div style={{ fontWeight: 600, color: '#047857', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <span>✉️</span> Reset Link Dispatched
+                    </div>
+                    <p style={{ fontSize: '0.85rem', color: '#065f46', margin: 0, lineHeight: 1.5 }}>
+                      {forgotSuccessMessage}
+                    </p>
+                  </div>
+                ) : null}
+
+                <form onSubmit={handleForgotPassword}>
+                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                    <label className="form-label" htmlFor="forgotEmailInput">Institutional Email Address</label>
+                    <input
+                      id="forgotEmailInput"
+                      type="email"
+                      className="form-input"
+                      placeholder="student@college.edu"
+                      required
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                    />
+                    <span style={{ fontSize: '0.785rem', color: 'var(--color-text-muted)', display: 'block', marginTop: '0.35rem' }}>
+                      A secure reset token valid for 1 hour will be emailed to eligible accounts.
+                    </span>
+                  </div>
+
+                  <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={forgotLoading}>
+                    {forgotLoading ? 'Sending Request...' : 'Send Password Reset Link →'}
+                  </button>
+
+                  <div style={{ marginTop: '1.25rem', textAlign: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setAuthView('LOGIN');
+                        setAlert(null);
+                      }}
+                    >
+                      ← Back to Sign In
+                    </button>
+                  </div>
+                </form>
               </div>
+            )}
 
-              {/* Review MVP 1-Click Fill Helper */}
-              <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', border: '1px solid var(--color-border)' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.785rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
-                  Demo Accounts (1-Click Fill):
+            {authView === 'RESET_PASSWORD' && (
+              <div className="card" style={{ padding: '2rem', boxShadow: 'var(--shadow-md)' }}>
+                <div className="card-header" style={{ marginBottom: '1.25rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.85rem' }}>
+                  <div>
+                    <h2 className="card-title" style={{ fontSize: '1.25rem' }}>Choose New Password</h2>
+                    <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
+                      Enter your reset token and your new account password.
+                    </span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('STUDENT')}>
-                    Student (Rahul)
+
+                <form onSubmit={handleResetPassword}>
+                  <div className="form-group" style={{ marginBottom: '1rem' }}>
+                    <label className="form-label" htmlFor="resetTokenInput">Verification Reset Token</label>
+                    <input
+                      id="resetTokenInput"
+                      type="text"
+                      className="form-input"
+                      placeholder="Paste your 64-character reset token"
+                      required
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                    />
+                    <span style={{ fontSize: '0.785rem', color: 'var(--color-text-muted)', display: 'block', marginTop: '0.35rem' }}>
+                      {resetToken ? '✓ Token detected from URL or input.' : 'Found in the password-reset email sent to your address.'}
+                    </span>
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: '1rem' }}>
+                    <label className="form-label" htmlFor="resetNewPasswordInput">New Password</label>
+                    <input
+                      id="resetNewPasswordInput"
+                      type="password"
+                      className="form-input"
+                      placeholder="Minimum 6 characters"
+                      required
+                      value={resetNewPassword}
+                      onChange={(e) => setResetNewPassword(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                    <label className="form-label" htmlFor="resetConfirmPasswordInput">Confirm New Password</label>
+                    <input
+                      id="resetConfirmPasswordInput"
+                      type="password"
+                      className="form-input"
+                      placeholder="Re-type new password"
+                      required
+                      value={resetConfirmPassword}
+                      onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    />
+                  </div>
+
+                  <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={resetLoading}>
+                    {resetLoading ? 'Resetting Password...' : 'Save New Password & Continue →'}
                   </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('COMMUNITY_HEAD')}>
-                    Head (Coding)
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('ADMIN')}>
-                    Admin
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => quickFillCredentials('COORDINATOR')}>
-                    Coordinator (Student)
-                  </button>
-                </div>
+
+                  <div style={{ marginTop: '1.25rem', textAlign: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setAuthView('LOGIN');
+                        setAlert(null);
+                      }}
+                    >
+                      ← Back to Sign In
+                    </button>
+                  </div>
+                </form>
               </div>
-
-              <form onSubmit={handleLogin}>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="emailInput">Institutional Email Address</label>
-                  <input
-                    id="emailInput"
-                    type="email"
-                    className="form-input"
-                    placeholder="student@college.edu"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                  <label className="form-label" htmlFor="passwordInput">Account Password</label>
-                  <input
-                    id="passwordInput"
-                    type="password"
-                    className="form-input"
-                    placeholder="••••••••"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={loginLoading}>
-                  {loginLoading ? 'Authenticating...' : `Enter ${loginRoleTab === 'COMMUNITY_HEAD' ? 'Society Head' : loginRoleTab === 'ADMIN' ? 'Admin' : 'Student'} Portal →`}
-                </button>
-              </form>
-            </div>
+            )}
           </div>
         ) : null}
 
@@ -2187,6 +2764,7 @@ export default function App() {
 
                               {isRegistered ? (
                                 (() => {
+                                  const reg = myRegistrations.find((r) => r.eventId === evt.id && r.status === 'REGISTERED');
                                   const isStarted = new Date() >= new Date(evt.startTime);
                                   const isCompleted = evt.status === 'COMPLETED' || (evt.endTime && new Date() >= new Date(evt.endTime));
                                   const isCancelDisabled = isStarted || isCompleted;
@@ -2194,55 +2772,119 @@ export default function App() {
 
                                   return (
                                     <div style={{ display: 'flex', gap: '0.35rem', flex: 1, alignItems: 'center' }}>
-                                      <span
-                                        style={{
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                          fontSize: '0.8rem',
-                                          color: 'var(--color-success)',
-                                          fontWeight: 600,
-                                          padding: '0 0.5rem',
-                                          background: '#ecfdf5',
-                                          borderRadius: '6px',
-                                          flex: 1
-                                        }}
-                                      >
-                                        ✓ Registered
-                                      </span>
-                                      {isCancelDisabled ? (
-                                        <span
-                                          style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            fontSize: '0.75rem',
-                                            color: '#64748b',
-                                            background: '#f1f5f9',
-                                            padding: '0 0.5rem',
-                                            borderRadius: '6px',
-                                            border: '1px solid #e2e8f0',
-                                            fontWeight: 500,
-                                            whiteSpace: 'nowrap'
-                                          }}
-                                          title="Registrations cannot be cancelled after the event has started or concluded."
-                                        >
-                                          Cancellation Closed
-                                        </span>
+                                      {reg?.teamId ? (
+                                        <>
+                                          <span
+                                            style={{
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'center',
+                                              fontSize: '0.8rem',
+                                              color: 'var(--color-success)',
+                                              fontWeight: 600,
+                                              padding: '0 0.5rem',
+                                              background: '#ecfdf5',
+                                              borderRadius: '6px',
+                                              flex: 1
+                                            }}
+                                          >
+                                            ✓ Registered via Team
+                                          </span>
+                                          <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => {
+                                              setStudentTab('MY_TEAMS');
+                                              loadStudentTeamsAndInvitations();
+                                            }}
+                                            title="This registration is part of a team roster. Manage or withdraw from the My Teams tab."
+                                          >
+                                            👥 Manage in My Teams
+                                          </button>
+                                        </>
                                       ) : (
-                                        <button
-                                          type="button"
-                                          className="btn btn-danger btn-sm"
-                                          onClick={() => handleCancelRegistration(evt.id)}
-                                          disabled={isThisCancelling || Boolean(cancelLoadingEventId)}
-                                          title="Cancel Registration"
-                                        >
-                                          {isThisCancelling ? 'Cancelling...' : 'Cancel'}
-                                        </button>
+                                        <>
+                                          <span
+                                            style={{
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'center',
+                                              fontSize: '0.8rem',
+                                              color: 'var(--color-success)',
+                                              fontWeight: 600,
+                                              padding: '0 0.5rem',
+                                              background: '#ecfdf5',
+                                              borderRadius: '6px',
+                                              flex: 1
+                                            }}
+                                          >
+                                            ✓ Registered
+                                          </span>
+                                          {isCancelDisabled ? (
+                                            <span
+                                              style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                fontSize: '0.75rem',
+                                                color: '#64748b',
+                                                background: '#f1f5f9',
+                                                padding: '0 0.5rem',
+                                                borderRadius: '6px',
+                                                border: '1px solid #e2e8f0',
+                                                fontWeight: 500,
+                                                whiteSpace: 'nowrap'
+                                              }}
+                                              title="Registrations cannot be cancelled after the event has started or concluded."
+                                            >
+                                              Cancellation Closed
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              className="btn btn-danger btn-sm"
+                                              onClick={() => handleCancelRegistration(evt.id)}
+                                              disabled={isThisCancelling || Boolean(cancelLoadingEventId)}
+                                              title="Cancel Registration"
+                                            >
+                                              {isThisCancelling ? 'Cancelling...' : 'Cancel'}
+                                            </button>
+                                          )}
+                                        </>
                                       )}
                                     </div>
                                   );
                                 })()
+                              ) : myTeams.some((t) => t.eventId === evt.id && t.status !== 'CANCELLED') ? (
+                                <div style={{ display: 'flex', gap: '0.35rem', flex: 1, alignItems: 'center' }}>
+                                  <span
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: '0.8rem',
+                                      color: '#d97706',
+                                      fontWeight: 600,
+                                      padding: '0 0.5rem',
+                                      background: '#fef3c7',
+                                      borderRadius: '6px',
+                                      flex: 1
+                                    }}
+                                  >
+                                    👥 In Team ({myTeams.find((t) => t.eventId === evt.id && t.status !== 'CANCELLED')?.status})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => {
+                                      setStudentTab('MY_TEAMS');
+                                      loadStudentTeamsAndInvitations();
+                                    }}
+                                    title="You already belong to a team for this event. Manage in My Teams."
+                                  >
+                                    👥 Manage Team
+                                  </button>
+                                </div>
                               ) : isDeadlinePassed ? (
                                 <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} disabled>
                                   Deadline Passed
@@ -2489,61 +3131,77 @@ export default function App() {
                                   </div>
                                 </div>
 
-                                <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-                                  {(() => {
-                                    const isStarted = reg.event?.startTime && new Date() >= new Date(reg.event.startTime);
-                                    const isCompleted = reg.event?.status === 'COMPLETED' || (reg.event?.endTime && new Date() >= new Date(reg.event.endTime));
-                                    const isCancelDisabled = isStarted || isCompleted;
-                                    const isThisCancelling = cancelLoadingEventId === reg.eventId;
+                                <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                  {!(reg.event?.status === 'COMPLETED' || (reg.event?.endTime && new Date() >= new Date(reg.event.endTime))) ? (
+                                    <a
+                                      href={getGoogleCalendarUrl(reg.event)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', textDecoration: 'none' }}
+                                      title="Add this event to your Google Calendar"
+                                      onClick={(e) => { if (e.currentTarget.getAttribute('href') === '#') e.preventDefault(); }}
+                                    >
+                                      📅 Add to Calendar
+                                    </a>
+                                  ) : null}
 
-                                    if (isCancelDisabled) {
-                                      return (
-                                        <span
-                                          style={{
-                                            fontSize: '0.775rem',
-                                            color: '#64748b',
-                                            background: '#f8fafc',
-                                            border: '1px solid var(--color-border)',
-                                            borderRadius: '6px',
-                                            padding: '0.35rem 0.6rem',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: '0.35rem'
-                                          }}
-                                          title="Registrations cannot be cancelled once an event has started or concluded."
-                                        >
-                                          🔒 Cancellation Closed (Event Started)
-                                        </span>
-                                      );
-                                    }
+                                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                                    {(() => {
+                                      const isStarted = reg.event?.startTime && new Date() >= new Date(reg.event.startTime);
+                                      const isCompleted = reg.event?.status === 'COMPLETED' || (reg.event?.endTime && new Date() >= new Date(reg.event.endTime));
+                                      const isCancelDisabled = isStarted || isCompleted;
+                                      const isThisCancelling = cancelLoadingEventId === reg.eventId;
 
-                                    if (reg.teamId) {
+                                      if (isCancelDisabled) {
+                                        return (
+                                          <span
+                                            style={{
+                                              fontSize: '0.775rem',
+                                              color: '#64748b',
+                                              background: '#f8fafc',
+                                              border: '1px solid var(--color-border)',
+                                              borderRadius: '6px',
+                                              padding: '0.35rem 0.6rem',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '0.35rem'
+                                            }}
+                                            title="Registrations cannot be cancelled once an event has started or concluded."
+                                          >
+                                            🔒 Cancellation Closed (Event Started)
+                                          </span>
+                                        );
+                                      }
+
+                                      if (reg.teamId) {
+                                        return (
+                                          <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => {
+                                              setStudentTab('MY_TEAMS');
+                                              loadStudentTeamsAndInvitations();
+                                            }}
+                                            title="This registration is part of a team roster. Manage or withdraw from the My Teams tab."
+                                          >
+                                            👥 Manage in My Teams
+                                          </button>
+                                        );
+                                      }
+
                                       return (
                                         <button
                                           type="button"
-                                          className="btn btn-secondary btn-sm"
-                                          onClick={() => {
-                                            setStudentTab('MY_TEAMS');
-                                            loadStudentTeamsAndInvitations();
-                                          }}
-                                          title="This registration is part of a team roster. Manage or withdraw from the My Teams tab."
+                                          className="btn btn-danger btn-sm"
+                                          disabled={isThisCancelling || Boolean(cancelLoadingEventId)}
+                                          onClick={() => handleCancelRegistration(reg.eventId)}
                                         >
-                                          👥 Manage in My Teams
+                                          {isThisCancelling ? 'Cancelling...' : 'Cancel Registration'}
                                         </button>
                                       );
-                                    }
-
-                                    return (
-                                      <button
-                                        type="button"
-                                        className="btn btn-danger btn-sm"
-                                        disabled={isThisCancelling || Boolean(cancelLoadingEventId)}
-                                        onClick={() => handleCancelRegistration(reg.eventId)}
-                                      >
-                                        {isThisCancelling ? 'Cancelling...' : 'Cancel Registration'}
-                                      </button>
-                                    );
-                                  })()}
+                                    })()}
+                                  </div>
                                 </div>
                               </div>
                             ))}
@@ -3065,6 +3723,19 @@ export default function App() {
                 <button className="btn btn-secondary btn-sm" onClick={() => setSelectedEventForDetail(null)}>
                   Close
                 </button>
+                {!(selectedEventForDetail?.status === 'COMPLETED' || (selectedEventForDetail?.endTime && new Date() >= new Date(selectedEventForDetail.endTime))) ? (
+                  <a
+                    href={getGoogleCalendarUrl(selectedEventForDetail)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary btn-sm"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none' }}
+                    title="Add event to your Google Calendar"
+                    onClick={(e) => { if (e.currentTarget.getAttribute('href') === '#') e.preventDefault(); }}
+                  >
+                    📅 Add to Google Calendar
+                  </a>
+                ) : null}
 
                 {myRegistrations.some((r) => r.eventId === selectedEventForDetail.id && r.status === 'REGISTERED') ? (
                   (() => {
@@ -3136,6 +3807,23 @@ export default function App() {
                   <button className="btn btn-secondary btn-sm" disabled>
                     Event Full
                   </button>
+                ) : myTeams.some((t) => t.eventId === selectedEventForDetail.id && t.status !== 'CANCELLED') ? (
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                    <span style={{ color: '#d97706', fontWeight: 600, fontSize: '0.85rem' }}>
+                      👥 You belong to a team for this event ({myTeams.find((t) => t.eventId === selectedEventForDetail.id && t.status !== 'CANCELLED')?.status})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setSelectedEventForDetail(null);
+                        setStudentTab('MY_TEAMS');
+                        loadStudentTeamsAndInvitations();
+                      }}
+                    >
+                      Manage in My Teams
+                    </button>
+                  </div>
                 ) : selectedEventForDetail.participationType === 'TEAM' ? (
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
                     <button

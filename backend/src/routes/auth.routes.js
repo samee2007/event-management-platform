@@ -17,6 +17,20 @@ const router = express.Router();
 router.post('/login', (req, res, next) => authController.login(req, res, next));
 
 /**
+ * @route   POST /api/v1/auth/forgot-password
+ * @desc    Request password reset link via email
+ * @access  Public
+ */
+router.post('/forgot-password', (req, res, next) => authController.forgotPassword(req, res, next));
+
+/**
+ * @route   POST /api/v1/auth/reset-password
+ * @desc    Reset password using single-use verification token
+ * @access  Public
+ */
+router.post('/reset-password', (req, res, next) => authController.resetPassword(req, res, next));
+
+/**
  * @route   GET /api/v1/auth/me
  * @desc    Get current authenticated user's safe identity and role
  * @access  Private (Authenticated Active User)

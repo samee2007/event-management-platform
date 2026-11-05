@@ -354,10 +354,78 @@ const validateTeamInput = (body = {}) => {
   };
 };
 
+/**
+ * Validates forgot password request input.
+ *
+ * @param {object} body - Request payload containing email
+ * @returns {{ isValid: boolean, errors: Array<{ field: string, message: string }> }}
+ */
+const validateForgotPasswordInput = (body) => {
+  const errors = [];
+
+  if (!body || typeof body !== 'object') {
+    return {
+      isValid: false,
+      errors: [{ field: 'body', message: 'Request body must be a JSON object' }]
+    };
+  }
+
+  const { email } = body;
+
+  if (!email || typeof email !== 'string' || !email.trim()) {
+    errors.push({ field: 'email', message: 'Email is required' });
+  } else if (!EMAIL_REGEX.test(email.trim())) {
+    errors.push({ field: 'email', message: 'Please provide a valid email address' });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors
+  };
+};
+
+/**
+ * Validates reset password request input.
+ *
+ * @param {object} body - Request payload containing token and newPassword
+ * @returns {{ isValid: boolean, errors: Array<{ field: string, message: string }> }}
+ */
+const validateResetPasswordInput = (body) => {
+  const errors = [];
+
+  if (!body || typeof body !== 'object') {
+    return {
+      isValid: false,
+      errors: [{ field: 'body', message: 'Request body must be a JSON object' }]
+    };
+  }
+
+  const { token, newPassword } = body;
+
+  if (!token || typeof token !== 'string' || !token.trim()) {
+    errors.push({ field: 'token', message: 'Reset token is required' });
+  } else if (token.trim().length < 16) {
+    errors.push({ field: 'token', message: 'Invalid reset token format' });
+  }
+
+  if (!newPassword || typeof newPassword !== 'string' || !newPassword.trim()) {
+    errors.push({ field: 'newPassword', message: 'New password is required' });
+  } else if (newPassword.trim().length < 6) {
+    errors.push({ field: 'newPassword', message: 'Password must be at least 6 characters long' });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors
+  };
+};
+
 module.exports = {
   validateLoginInput,
   validateCommunityInput,
   validateEventInput,
   validateFeedbackInput,
-  validateTeamInput
+  validateTeamInput,
+  validateForgotPasswordInput,
+  validateResetPasswordInput
 };

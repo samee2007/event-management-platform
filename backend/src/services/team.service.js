@@ -945,6 +945,14 @@ class TeamService {
       throw error;
     }
 
+    // Check if user is already the leader of this team
+    if (team.leaderId === user.id) {
+      const error = new Error('You are the leader of this team and cannot join your own team again');
+      error.code = 'ALREADY_MEMBER';
+      error.status = 409;
+      throw error;
+    }
+
     // Check if user is already in this team
     const existingInThisTeam = team.members.find((m) => m.userId === user.id);
     if (existingInThisTeam && existingInThisTeam.status === 'ACCEPTED') {

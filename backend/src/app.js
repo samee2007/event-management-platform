@@ -11,6 +11,7 @@ const certificateRoutes = require('./routes/certificate.routes');
 const feedbackRoutes = require('./routes/feedback.routes');
 const notificationRoutes = require('./routes/notification.routes');
 const teamRoutes = require('./routes/team.routes');
+const { notFoundHandler, errorHandler } = require('./middleware/error.middleware');
 
 const app = express();
 
@@ -54,26 +55,9 @@ app.get('/', (req, res) => {
 });
 
 // 404 Handler
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    error: {
-      code: 'ROUTE_NOT_FOUND',
-      message: `The requested endpoint ${req.method} ${req.originalUrl} does not exist`
-    }
-  });
-});
+app.use(notFoundHandler);
 
 // Global Error Handler
-app.use((err, req, res, next) => {
-  console.error('Unhandled Server Error:', err);
-  res.status(err.status || 500).json({
-    success: false,
-    error: {
-      code: err.code || 'INTERNAL_SERVER_ERROR',
-      message: config.nodeEnv === 'development' ? err.message : 'An unexpected error occurred'
-    }
-  });
-});
+app.use(errorHandler);
 
 module.exports = app;

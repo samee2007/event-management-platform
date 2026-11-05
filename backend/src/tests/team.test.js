@@ -1394,6 +1394,27 @@ async function runTeamTests() {
       const aliceEventTeams = (await resEventTeamsAlice.json()).data;
       assert.strictEqual(aliceEventTeams[0].code, expectedCode, 'Team leader can see her team join code in event team list');
 
+      // 13k. Team Leader Alice attempts to join her own team via code -> 409 Conflict
+      const resAliceJoinSelf = await fetch(`${baseUrl}/api/v1/teams/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ code: expectedCode })
+      });
+      assert.strictEqual(resAliceJoinSelf.status, 409, 'Team leader must not be permitted to join their own team');
+      const aliceJoinErr = await resAliceJoinSelf.json();
+      assert.strictEqual(aliceJoinErr.error.code, 'ALREADY_MEMBER');
+      assert.ok(aliceJoinErr.error.message.includes('leader of this team'), 'Error must inform leader they already lead this team');
+
+      // 13l. Accepted member Bob attempts to rejoin the team via code -> 409 Conflict
+      const resBobJoinRejoin = await fetch(`${baseUrl}/api/v1/teams/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobToken}` },
+        body: JSON.stringify({ code: expectedCode })
+      });
+      assert.strictEqual(resBobJoinRejoin.status, 409, 'Accepted member must not be permitted to rejoin the same team');
+      const bobJoinErr = await resBobJoinRejoin.json();
+      assert.strictEqual(bobJoinErr.error.code, 'ALREADY_MEMBER');
+
       recordPass('Scenario 13: Protection of private team join codes on detail and listing endpoints verified');
     } catch (err) {
       recordFail('Scenario 13: Protection of private team join codes', err);
